@@ -487,6 +487,10 @@ async def post_init(application: Application):
 
 async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Log the error and inform user if possible."""
+    err_msg = str(context.error or "")
+    if "Conflict" in err_msg:
+        logger.warning(f"Transient polling conflict (normal during redeploy rollout): {err_msg}")
+        return
     logger.error("Exception while handling an update:", exc_info=context.error)
     if isinstance(update, Update) and update.effective_message:
         try:

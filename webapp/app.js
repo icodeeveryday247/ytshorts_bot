@@ -524,11 +524,16 @@ async function startGeneration() {
     }
 
     currentJobId = jobId;
-    fill.style.width = '55%';
-    pct.textContent = '55%';
-    title.textContent = 'Pipeline Active';
-    status.textContent = 'AI Multimodal Vision & Movie Identification...';
-    document.getElementById('step-ai').classList.add('active');
+    fill.style.width = currentSourceMode === 'link' ? '25%' : '50%';
+    pct.textContent = currentSourceMode === 'link' ? '25%' : '50%';
+    title.textContent = currentSourceMode === 'link' ? 'Downloading Media' : 'Pipeline Active';
+    status.textContent = currentSourceMode === 'link' ? 'Fetching source stream from video link...' : 'AI Multimodal Vision & Analysis...';
+    if (currentSourceMode === 'link') {
+      document.getElementById('step-upload').classList.add('active');
+    } else {
+      document.getElementById('step-upload').classList.add('done');
+      document.getElementById('step-ai').classList.add('active');
+    }
 
     // Trigger Processing
     await apiFetch('/api/process', {
@@ -577,12 +582,19 @@ async function pollJobStatus(jobId) {
       if (!res.ok) return;
       const data = await res.json();
 
-      if (data.step === 'script') {
+      if (data.step === 'downloading') {
+        title.textContent = 'Downloading Source Stream';
+        status.textContent = 'Fetching and slicing video stream...';
+        fill.style.width = '30%';
+        pct.textContent = '30%';
+        document.getElementById('step-upload').classList.add('active');
+      } else if (data.step === 'script') {
         title.textContent = 'Gemini Multimodal Analysis';
         status.textContent = 'Identifying movie/actors & crafting viral script...';
-        fill.style.width = '65%';
-        pct.textContent = '65%';
-        document.getElementById('step-ai').classList.add('done');
+        fill.style.width = '60%';
+        pct.textContent = '60%';
+        document.getElementById('step-upload').classList.add('done');
+        document.getElementById('step-ai').classList.add('active');
         document.getElementById('step-tts').classList.add('active');
       } else if (data.step === 'tts') {
         title.textContent = 'Neural Voiceover Synthesis';

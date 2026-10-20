@@ -177,6 +177,9 @@ def download_clip(source_url: str, out_dir: Path, start: int = None, end: int = 
         "merge_output_format": "mp4",
         "quiet": True,
         "noplaylist": True,
+        "socket_timeout": 30,
+        "retries": 5,
+        "fragment_retries": 5,
         "http_headers": UA
     }
 

@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 from PIL import Image
 from google import genai
+from google.genai import types
 import config
 
 logger = logging.getLogger(__name__)
@@ -213,8 +214,12 @@ Return ONLY a JSON object:
   "hashtags": ["tag1", "tag2", "tag3", "tag4", "tag5", "tag6", "tag7", "tag8", "tag9", "tag10", "tag11", "tag12"]
 }}"""
 
-    client = genai.Client(api_key=config.GEMINI_API_KEY)
-    
+    try:
+        client = genai.Client(api_key=config.GEMINI_API_KEY, http_options=types.HttpOptions(timeout=15000))
+    except Exception as init_err:
+        logger.warning(f"Failed to initialize Gemini client: {init_err}")
+        return fallback
+
     # Try multimodal first, with automatic text fallback and retry on 503 high demand
     for model_name in config.GEMINI_MODELS:
         candidate_contents = [
@@ -241,14 +246,17 @@ Return ONLY a JSON object:
                     clean_tags = [t.lstrip("#") for t in raw_tags if t.strip()]
 
                     full_description = format_viral_description(
-                        movie_title=final_movie,
+                        topic_title=final_movie,
                         music_track=final_music,
-                        hashtags=clean_tags
+                        hashtags=clean_tags,
+                        content_type=content_type
                     )
 
                     logger.info(f"Generated viral script with model {model_name}: '{final_movie}'")
                     return {
                         "movie_title": final_movie,
+                        "topic_title": final_movie,
+                        "content_type": content_type,
                         "music_track": final_music,
                         "narration": data["narration"].strip(),
                         "title": seo_title[:90],
@@ -263,3 +271,6 @@ Return ONLY a JSON object:
                 else:
                     logger.warning(f"Gemini {model_name} failed: {e}. Trying alternative...")
                 continue
+
+    logger.warning("All Gemini model attempts exhausted or timed out; proceeding with curated fallback script.")
+    return fallback
