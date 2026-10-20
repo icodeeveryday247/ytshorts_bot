@@ -42,7 +42,7 @@ CAPTION_FONT = os.getenv("CAPTION_FONT", "Arial")
 # WebApp & Server Configuration
 WEBAPP_HOST = os.getenv("WEBAPP_HOST", "0.0.0.0")
 WEBAPP_PORT = int(os.getenv("PORT", os.getenv("WEBAPP_PORT", "8080")))
-WEBAPP_URL = os.getenv("WEBAPP_URL", "")  # URL when hosted (e.g. https://xxx.ngrok-free.app or your VPS domain)
+WEBAPP_URL = os.getenv("WEBAPP_URL", os.getenv("RENDER_EXTERNAL_URL", "")).rstrip("/")  # Fallback to Render URL
 MAX_UPLOAD_SIZE = 500 * 1024 * 1024  # 500 MB upload limit for Mini App (solves Telegram 20MB bot limit!)
 
 # Video Specifications

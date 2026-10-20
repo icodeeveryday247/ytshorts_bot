@@ -70,15 +70,15 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     webapp_url = get_webapp_url()
 
-    # Configure Telegram Chat Menu Button to launch Mini App directly
-    try:
-        if config.WEBAPP_URL:
+    # Configure Telegram Chat Menu Button to launch Mini App directly if valid HTTPS
+    if webapp_url.startswith("https://"):
+        try:
             await context.bot.set_chat_menu_button(
                 chat_id=update.effective_chat.id,
                 menu_button=MenuButtonWebApp(text="🚀 Shorts Studio", web_app=WebAppInfo(url=webapp_url))
             )
-    except Exception as e:
-        logger.warning(f"Could not set chat menu button: {e}")
+        except Exception as e:
+            logger.warning(f"Could not set chat menu button: {e}")
 
     welcome_text = (
         "🎬 **Welcome to Shorts Studio Pro!**\n\n"
@@ -93,16 +93,22 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• Upload a video clip directly from your phone camera roll (<=20MB)"
     )
 
-    keyboard = [
-        [InlineKeyboardButton("🚀 Launch Shorts Studio (Mini App)", web_app=WebAppInfo(url=webapp_url))],
-        [InlineKeyboardButton("⚙️ System Status", callback_data="btn_settings")]
-    ]
+    keyboard = []
+    if webapp_url.startswith("https://"):
+        keyboard.append([InlineKeyboardButton("🚀 Launch Shorts Studio (Mini App)", web_app=WebAppInfo(url=webapp_url))])
+    elif webapp_url:
+        keyboard.append([InlineKeyboardButton("🌐 Open Web App", url=webapp_url)])
+    keyboard.append([InlineKeyboardButton("⚙️ System Status", callback_data="btn_settings")])
 
-    await update.message.reply_text(
-        welcome_text,
-        reply_markup=InlineKeyboardMarkup(keyboard),
-        parse_mode="Markdown"
-    )
+    try:
+        await update.message.reply_text(
+            welcome_text,
+            reply_markup=InlineKeyboardMarkup(keyboard),
+            parse_mode="Markdown"
+        )
+    except Exception as e:
+        logger.exception(f"Error sending start message with keyboard: {e}")
+        await update.message.reply_text(welcome_text, parse_mode="Markdown")
 
 async def settings_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Displays system configuration status."""
@@ -479,6 +485,15 @@ async def post_init(application: Application):
     """Initializes the background web server on bot startup."""
     await server.start_web_server()
 
+async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Log the error and inform user if possible."""
+    logger.error("Exception while handling an update:", exc_info=context.error)
+    if isinstance(update, Update) and update.effective_message:
+        try:
+            await update.effective_message.reply_text("⚠️ An internal error occurred. Please try again.")
+        except Exception:
+            pass
+
 def main():
     """Starts the Telegram Bot and background Mini App server."""
     if not config.TELEGRAM_BOT_TOKEN:
@@ -502,6 +517,7 @@ def main():
     app.add_handler(CallbackQueryHandler(on_callback))
     app.add_handler(MessageHandler(filters.VIDEO | filters.Document.VIDEO, handle_video_file))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
+    app.add_error_handler(error_handler)
 
     print(f"🚀 Shorts Studio Pro Bot & Mini App Server are running!", flush=True)
     app.run_polling()
