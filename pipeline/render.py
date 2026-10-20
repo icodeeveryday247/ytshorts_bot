@@ -1,0 +1,305 @@
+"""High-speed FFmpeg rendering engine with adaptive aspect-ratio detection, graphic watermark overlay, and selectable cinematic color grading."""
+import re
+import shutil
+import logging
+import subprocess
+import sys
+from pathlib import Path
+import config
+
+logger = logging.getLogger(__name__)
+
+def get_ffmpeg_bin() -> str:
+    """Returns absolute path to local or system ffmpeg binary."""
+    if sys.platform == "win32":
+        local_bin = config.BASE_DIR / "ffmpeg.exe"
+        if local_bin.exists():
+            return str(local_bin)
+    sys_bin = shutil.which("ffmpeg")
+    if sys_bin:
+        return sys_bin
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return "ffmpeg"
+
+
+def probe_video_stream(video_path: Path) -> dict:
+    """Probes media file for duration, resolution, and audio stream existence using FFmpeg."""
+    ffmpeg_bin = get_ffmpeg_bin()
+    cmd = [ffmpeg_bin, "-i", str(video_path)]
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+        output = res.stderr or ""
+        
+        # Parse Duration: HH:MM:SS.ss
+        dur_m = re.search(r'Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)', output)
+        if dur_m:
+            hours = float(dur_m.group(1))
+            mins = float(dur_m.group(2))
+            secs = float(dur_m.group(3))
+            duration = hours * 3600 + mins * 60 + secs
+        else:
+            duration = 30.0
+
+        # Parse Resolution: 1080x1920
+        res_m = re.search(r'Stream #.*Video:.*,\s*(\d+)x(\d+)', output)
+        if res_m:
+            width = int(res_m.group(1))
+            height = int(res_m.group(2))
+        else:
+            width, height = 1080, 1920
+
+        has_audio = bool(re.search(r'Stream #.*Audio:', output))
+        aspect_ratio = width / max(height, 1)
+
+        return {
+            "duration": duration,
+            "has_audio": has_audio,
+            "width": width,
+            "height": height,
+            "aspect_ratio": aspect_ratio
+        }
+    except Exception as e:
+        logger.warning(f"FFmpeg probe failed for {video_path}: {e}")
+        return {"duration": 30.0, "has_audio": True, "width": 1080, "height": 1920, "aspect_ratio": 0.5625}
+
+
+def render_short(job_dir: Path, clip_filename: str, voice_filename: str = None, 
+                 subtitles_filename: str = None, out_filename: str = "short.mp4",
+                 mode: str = "recap", color_grade: str = "capcut_viral",
+                 watermark_pos: str = "top", watermark_image_path: Path = None,
+                 video_format: str = "short", framing: str = "blur",
+                 audio_mode: str = "outro_hook", voice_delay_sec: float = 0.0,
+                 watermark_style: str = "cover") -> Path:
+    """
+    Renders finished video using pure multi-stage FFmpeg:
+    - Supports both YouTube Shorts (9:16 vertical, 15-55s) and Long-Form Videos (16:9 or native, up to 60+ mins)
+    - Selectable cinematic movie color grades (Warm Blockbuster, Moody Cyber, Vintage 35mm, Clean Original, etc.)
+    - Scaled graphic watermark overlay placed at safe zones (Top, Middle, Bottom)
+    - Studio-grade dynamic audio ducking & original audio preservation
+    - Burns ASS karaoke subtitles safely via relative path
+    """
+    preset = config.PRESETS.get(mode, config.PRESETS["recap"])
+    bg_vol = preset.get("bg_volume", 0.15)
+    ffmpeg_bin = get_ffmpeg_bin()
+
+    # Determine Color Grade Filter
+    if color_grade and color_grade in config.COLOR_GRADES:
+        grade_filter = config.COLOR_GRADES[color_grade]["filter"]
+    elif color_grade in ("default", "preset", None):
+        grade_filter = preset.get("grade", "eq=contrast=1.12:saturation=1.20:gamma=0.96")
+    elif color_grade == "clean_original":
+        grade_filter = "null"
+    else:
+        grade_filter = config.COLOR_GRADES.get("warm_blockbuster", {}).get("filter", "null")
+
+    clip_path = job_dir / clip_filename
+    info = probe_video_stream(clip_path)
+    
+    # Calculate target duration based on format (Shorts: max 55s | Long-Form: max 60 mins)
+    max_dur = config.MAX_LONG_DURATION if video_format == "long" else config.MAX_SHORT_DURATION
+    clip_dur = info.get("duration", 30.0)
+    if audio_mode == "original_only" or not voice_filename or not (job_dir / voice_filename).exists():
+        total_duration = min(max(clip_dur, 10.0), max_dur)
+    else:
+        voice_info = probe_video_stream(job_dir / voice_filename)
+        voice_dur = voice_info.get("duration", 0.0)
+        if audio_mode == "outro_hook":
+            needed_dur = voice_delay_sec + voice_dur + 0.3
+            target_dur = max(clip_dur, needed_dur)
+        else:
+            target_dur = max(clip_dur, voice_dur + 0.5) if clip_dur > 0 else (voice_dur + 0.5)
+        total_duration = min(max(target_dur, 10.0), max_dur)
+
+    # Prepare Graphic Watermark Image
+    has_watermark = False
+    wm_target = job_dir / "wm.png"
+    if watermark_pos and watermark_pos != "none":
+        wm_src = watermark_image_path or config.DEFAULT_WATERMARK_IMAGE
+        if wm_src and Path(wm_src).exists():
+            try:
+                shutil.copyfile(str(wm_src), str(wm_target))
+                has_watermark = True
+            except Exception as e:
+                logger.warning(f"Could not copy watermark image: {e}")
+
+    # Build Inputs List
+    inputs = ["-stream_loop", "-1", "-i", clip_filename]
+    curr_idx = 1
+    wm_idx = None
+    voice_idx = None
+
+    if has_watermark:
+        inputs.extend(["-i", "wm.png"])
+        wm_idx = curr_idx
+        curr_idx += 1
+
+    if voice_filename and (job_dir / voice_filename).exists():
+        inputs.extend(["-i", voice_filename])
+        voice_idx = curr_idx
+        curr_idx += 1
+
+    # 1. Video Filtergraph: Base Canvas Layout
+    is_landscape = False
+    vf_parts = []
+
+    if video_format == "long":
+        # Long-Form video mode: preserve landscape 16:9 or native aspect ratio
+        if info["aspect_ratio"] >= 1.0:
+            logger.info("Long-form video is landscape. Scaling to 1080p Landscape (1920x1080).")
+            vf_parts.append(
+                f"[0:v]fps={config.TARGET_FPS},"
+                f"scale={config.TARGET_LANDSCAPE_WIDTH}:{config.TARGET_LANDSCAPE_HEIGHT}:force_original_aspect_ratio=decrease,"
+                f"pad={config.TARGET_LANDSCAPE_WIDTH}:{config.TARGET_LANDSCAPE_HEIGHT}:(ow-iw)/2:(oh-ih)/2[base]"
+            )
+            is_landscape = True
+        else:
+            logger.info("Long-form video is vertical. Maintaining 9:16 layout.")
+            vf_parts.append(
+                f"[0:v]fps={config.TARGET_FPS},"
+                f"scale={config.TARGET_WIDTH}:{config.TARGET_HEIGHT}:force_original_aspect_ratio=decrease,"
+                f"pad={config.TARGET_WIDTH}:{config.TARGET_HEIGHT}:(ow-iw)/2:(oh-ih)/2[base]"
+            )
+    else:
+        # YouTube Shorts mode: 9:16 Vertical
+        is_already_vertical = 0.50 <= info["aspect_ratio"] <= 0.62
+        if is_already_vertical:
+            logger.info("Video is already 9:16 vertical. Direct scaling without blur.")
+            vf_parts.append(
+                f"[0:v]fps={config.TARGET_FPS},"
+                f"scale={config.TARGET_WIDTH}:{config.TARGET_HEIGHT}:force_original_aspect_ratio=decrease,"
+                f"pad={config.TARGET_WIDTH}:{config.TARGET_HEIGHT}:(ow-iw)/2:(oh-ih)/2[base]"
+            )
+        elif framing == "crop":
+            logger.info("Video is landscape. Applying 9:16 Action Center-Crop Reframing.")
+            vf_parts.append(
+                f"[0:v]fps={config.TARGET_FPS},"
+                f"scale={config.TARGET_WIDTH}:{config.TARGET_HEIGHT}:force_original_aspect_ratio=increase,"
+                f"crop={config.TARGET_WIDTH}:{config.TARGET_HEIGHT}[base]"
+            )
+        else:
+            logger.info("Video is landscape/non-vertical. Applying blurred-background stack to 9:16.")
+            vf_parts.append(
+                f"[0:v]fps={config.TARGET_FPS},split=2[a][b];"
+                f"[a]scale={config.TARGET_WIDTH}:{config.TARGET_HEIGHT}:force_original_aspect_ratio=increase,"
+                f"crop={config.TARGET_WIDTH}:{config.TARGET_HEIGHT},boxblur=35:5,eq=brightness=-0.08[bg];"
+                f"[b]scale={config.TARGET_WIDTH}:{config.TARGET_HEIGHT}:force_original_aspect_ratio=decrease[fg];"
+                f"[bg][fg]overlay=(W-w)/2:(H-h)/2[base]"
+            )
+
+    last_v = "base"
+
+    # Stage A: Cinematic Color Grade
+    if grade_filter and grade_filter != "null":
+        vf_parts.append(f"[{last_v}]{grade_filter}[graded]")
+        last_v = "graded"
+
+    # Stage B: Scaled Graphic Watermark Overlay (Optimized for Landscape vs Vertical)
+    if wm_idx is not None:
+        if is_landscape:
+            wm_scale = "340:-1"
+            pos_map = {
+                "top": "(W-w)/2:50",
+                "middle": "(W-w)/2:(H-h)/2",
+                "bottom": "(W-w)/2:H-h-70",
+                "top_right": "W-w-50:50",
+                "bottom_right": "W-w-50:H-h-50"
+            }
+        else:
+            wm_scale = "340:-1"
+            pos_map = {
+                "top": "(W-w)/2:170",
+                "middle": "(W-w)/2:(H-h)/2",
+                "bottom": "(W-w)/2:H-h-400",
+                "top_right": "W-w-40:170",
+                "bottom_right": "W-w-40:H-h-400"
+            }
+        pos_coord = pos_map.get(watermark_pos, pos_map["top"])
+
+        # If cover mode is active (default), blur out the third-party logo zone first!
+        if watermark_style in ("cover", "blur_mask") and watermark_pos in ("top", "middle", "bottom"):
+            if watermark_pos == "top":
+                blur_y = 50 if is_landscape else 130
+                blur_h = 80 if is_landscape else 260
+            elif watermark_pos == "bottom":
+                blur_y = "H-120" if is_landscape else "H-h-420"
+                blur_h = 80 if is_landscape else 120
+            else:
+                blur_y = "(H-120)/2"
+                blur_h = 100
+
+            vf_parts.append(
+                f"[{last_v}]split[b_orig][b_crop];"
+                f"[b_crop]crop=iw:{blur_h}:0:{blur_y},boxblur=26:6[b_patch];"
+                f"[b_orig][b_patch]overlay=0:{blur_y}[patched]"
+            )
+            last_v = "patched"
+
+        vf_parts.append(
+            f"[{wm_idx}:v]scale={wm_scale},format=rgba,colorchannelmixer=aa=0.96[wm];"
+            f"[{last_v}][wm]overlay={pos_coord}[with_wm]"
+        )
+        last_v = "with_wm"
+
+    # Stage C: Karaoke Subtitles & Safe YUV420P Pixel Format
+    if subtitles_filename and (job_dir / subtitles_filename).exists():
+        vf_parts.append(f"[{last_v}]subtitles={subtitles_filename},format=yuv420p[v]")
+    else:
+        vf_parts.append(f"[{last_v}]format=yuv420p[v]")
+
+    vf = ";".join(vf_parts)
+
+    # 2. Audio Filtergraph
+    if audio_mode == "original_only" or voice_idx is None:
+        if info["has_audio"]:
+            af = "[0:a]volume=1.0[a]"
+        else:
+            af = "aevalsrc=0:d=1[a]"
+    elif audio_mode == "outro_hook":
+        # Outro hook voiceover starts at voice_delay_sec, preserving 100% original movie dialogue
+        delay_ms = int(max(0.0, voice_delay_sec) * 1000)
+        if info["has_audio"]:
+            af = (
+                f"[{voice_idx}:a]adelay={delay_ms}|{delay_ms},volume=1.1[delayed_vo];"
+                f"[0:a]volume=1.0[orig_a];"
+                f"[orig_a][delayed_vo]amix=inputs=2:duration=longest:dropout_transition=2[a]"
+            )
+        else:
+            af = f"[{voice_idx}:a]adelay={delay_ms}|{delay_ms},volume=1.0[a]"
+    elif audio_mode == "mute_original":
+        # AI voiceover only, original audio muted
+        af = f"[{voice_idx}:a]volume=1.0[a]"
+    else:  # "full_ai" recap mode with ducked background
+        if info["has_audio"]:
+            af = (
+                f"[0:a]volume={bg_vol}[bga];"
+                f"[{voice_idx}:a]volume=1.0[vo];"
+                f"[bga][vo]amix=inputs=2:duration=longest:normalize=0[a]"
+            )
+        else:
+            af = f"[{voice_idx}:a]volume=1.0[a]"
+
+    cmd = [
+        ffmpeg_bin, "-y",
+        *inputs,
+        "-filter_complex", f"{vf};{af}",
+        "-map", "[v]", "-map", "[a]",
+        "-t", f"{total_duration:.2f}",
+        "-c:v", "libx264", "-preset", "veryfast", "-b:v", config.BITRATE,
+        "-c:a", "aac", "-b:a", "160k",
+        "-movflags", "+faststart",
+        out_filename
+    ]
+
+    logger.info(f"Rendering short in {job_dir} (target: {total_duration:.1f}s, grade: {color_grade}, wm_pos: {watermark_pos})")
+    res = subprocess.run(cmd, cwd=str(job_dir), capture_output=True, text=True)
+    if res.returncode != 0:
+        logger.error(f"FFmpeg render failed: {res.stderr[-500:]}")
+        raise RuntimeError(f"FFmpeg render failed: {res.stderr[-300:]}")
+
+    out_path = job_dir / out_filename
+    logger.info(f"Render completed successfully: {out_path} ({out_path.stat().st_size} bytes)")
+    return out_path
+

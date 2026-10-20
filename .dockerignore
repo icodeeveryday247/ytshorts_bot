@@ -1,0 +1,12 @@
+work/
+downloads/
+temp/
+outputs/
+*.exe
+*.zip
+__pycache__/
+*.pyc
+.git
+.env
+.system_generated/
+*.log

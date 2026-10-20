@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Shorts Studio Pro | Telegram Mini App</title>
+  <meta name="description" content="AI-Powered 9:16 YouTube Shorts creator with multimodal vision, neural voiceovers, and dynamic captions.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <!-- Telegram WebApp SDK -->
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+</head>
+<body>
+  <div class="app-container">
+    <!-- Header -->
+    <header class="app-header">
+      <div class="logo-group">
+        <div class="logo-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="23 7 16 12 23 17 23 7"></polygon>
+            <rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect>
+          </svg>
+        </div>
+        <div>
+          <h1 class="logo-title">Shorts Studio <span class="badge-pro">PRO</span></h1>
+          <p class="logo-subtitle">AI 9:16 Video Transformer & Viral Engine</p>
+        </div>
+      </div>
+      <div id="user-badge" class="user-badge">
+        <span class="user-avatar" id="user-avatar">👤</span>
+        <span class="user-name" id="user-name">Guest</span>
+      </div>
+    </header>
+
+    <!-- Video Mode Switch (Shorts vs Long-Form Video) -->
+    <div class="mode-switch-card">
+      <div class="mode-switch-header">
+        <span class="mode-switch-label">Video Generation Mode</span>
+        <span id="current-mode-badge" class="mode-badge-shorts">📱 YouTube Short (9:16)</span>
+      </div>
+      <div class="mode-switch-options">
+        <button type="button" class="mode-btn active" id="btn-mode-short" onclick="setVideoFormat('short')">
+          <span class="mode-btn-icon">📱</span>
+          <div class="mode-btn-content">
+            <div class="mode-btn-title">YouTube Short</div>
+            <div class="mode-btn-sub">9:16 Vertical • 15s to 3 mins (180s) • Shorts Algorithm</div>
+          </div>
+        </button>
+        <button type="button" class="mode-btn" id="btn-mode-long" onclick="setVideoFormat('long')">
+          <span class="mode-btn-icon">🎬</span>
+          <div class="mode-btn-content">
+            <div class="mode-btn-title">Full Video (Long-Form)</div>
+            <div class="mode-btn-sub">16:9 Landscape • Up to 45m+ • Standard Video</div>
+          </div>
+        </button>
+      </div>
+    </div>
+
+    <!-- Source Selection Tabs -->
+    <div class="source-tabs">
+      <button class="tab-btn active" id="tab-upload" onclick="switchSourceTab('upload')">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+        Direct Upload (<span class="highlight-text">Up to 500MB</span>)
+      </button>
+      <button class="tab-btn" id="tab-link" onclick="switchSourceTab('link')">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>
+        Paste Video Link
+      </button>
+    </div>
+
+    <!-- Upload Panel -->
+    <div id="panel-upload" class="panel-section active">
+      <div class="dropzone" id="dropzone" onclick="document.getElementById('file-input').click()">
+        <input type="file" id="file-input" accept="video/mp4,video/quicktime,video/x-matroska,video/webm" style="display:none">
+        <div class="dropzone-glow"></div>
+        <div class="dropzone-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"></path>
+            <path d="M12 12v9"></path>
+            <path d="m8 16 4-4 4 4"></path>
+          </svg>
+        </div>
+        <div class="dropzone-text">
+          <h3>Drop your video here or <span class="accent-link">Browse</span></h3>
+          <p class="dropzone-hint">Supports MP4, MOV, MKV up to <strong>500 MB</strong> (Bypasses Telegram 20MB limit!)</p>
+        </div>
+        <div class="file-badges">
+          <span class="badge">1080p / 4K</span>
+          <span class="badge">iPhone / Android</span>
+          <span class="badge">Long Form Clips</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Link Panel -->
+    <div id="panel-link" class="panel-section">
+      <div class="input-card">
+        <label for="link-input" class="field-label">Social or Archive Video Link</label>
+        <div class="input-row">
+          <input type="url" id="link-input" class="text-input" placeholder="https://youtube.com/... or archive.org, wikimedia, tiktok">
+          <button class="btn-secondary" id="btn-inspect" onclick="inspectLink()">Inspect</button>
+        </div>
+        <p class="field-hint">Supports YouTube, TikTok, Reels, Twitter/X & Internet Archive.</p>
+        
+        <div id="link-inspect-result" style="display: none; margin-top: 12px; padding: 10px 14px; background: rgba(99, 102, 241, 0.12); border: 1px solid rgba(99, 102, 241, 0.3); border-radius: var(--radius-sm);">
+          <div id="link-source-title" style="font-weight: 700; font-size: 0.85rem; color: #ffffff;"></div>
+          <div id="link-source-meta" style="font-size: 0.74rem; color: var(--accent-cyan); margin-top: 3px;"></div>
+        </div>
+
+        <div class="link-slice-controls" style="margin-top: 14px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+            <label class="field-label" style="margin-bottom: 0;">Target Short Duration</label>
+            <span class="field-hint" style="margin-top: 0;">(YouTube Shorts supports up to 3 mins / 180s)</span>
+          </div>
+          <div class="quick-chips">
+            <button type="button" class="chip" id="link-len-30" onclick="setLinkLength(30)">⚡ 30s</button>
+            <button type="button" class="chip active" id="link-len-60" onclick="setLinkLength(60)">🎬 60s (1m)</button>
+            <button type="button" class="chip" id="link-len-120" onclick="setLinkLength(120)">🔥 120s (2m)</button>
+            <button type="button" class="chip" id="link-len-180" onclick="setLinkLength(180)">🌟 180s (3m Max Short)</button>
+            <button type="button" class="chip" id="link-len-full" onclick="setLinkLength('full')">🎬 Full Video (Original Length)</button>
+          </div>
+          <div class="time-inputs" style="margin-top: 10px; display: flex; gap: 12px;">
+            <div class="time-box">
+              <span class="time-label">START FROM (SEC)</span>
+              <input type="number" id="link-start-sec" class="num-input" value="0" min="0" step="1" onchange="syncLinkTrim()">
+            </div>
+            <div class="time-box">
+              <span class="time-label">END AT (SEC)</span>
+              <input type="number" id="link-end-sec" class="num-input" value="60" min="1" step="1" onchange="syncLinkTrim()">
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Video Preview & Trim Scrubber (Hidden until video selected) -->
+    <div id="section-trim" class="card trim-card" style="display: none;">
+      <div class="card-header">
+        <div class="card-title">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><line x1="20" y1="4" x2="8.12" y2="15.88"></line><line x1="14.47" y1="14.48" x2="20" y2="20"></line><line x1="8.12" y1="8.12" x2="12" y2="12"></line></svg>
+          Interactive Clip Trimmer & Range Selector
+        </div>
+        <span id="clip-duration-badge" class="pill-badge">Duration: 60s</span>
+      </div>
+
+      <div class="video-preview-wrapper">
+        <video id="preview-player" playsinline controls preload="metadata"></video>
+      </div>
+
+      <div class="trimmer-controls">
+        <div class="trim-inputs">
+          <div class="time-box">
+            <span class="time-label">START (SEC)</span>
+            <input type="number" id="trim-start" class="num-input" value="0" min="0" step="1">
+          </div>
+          <div class="time-slider-container">
+            <input type="range" id="trim-slider-start" min="0" max="300" value="0" class="range-slider">
+            <input type="range" id="trim-slider-end" min="0" max="300" value="60" class="range-slider">
+          </div>
+          <div class="time-box">
+            <span class="time-label">END (SEC)</span>
+            <input type="number" id="trim-end" class="num-input" value="60" min="1" step="1">
+          </div>
+        </div>
+        <div class="quick-chips">
+          <span class="chip-label">Quick Length:</span>
+          <button class="chip" onclick="setQuickLength(30)">30s</button>
+          <button class="chip active" onclick="setQuickLength(60)">60s (1m)</button>
+          <button class="chip" onclick="setQuickLength(120)">120s (2m)</button>
+          <button class="chip" onclick="setQuickLength(180)">180s (3m Max)</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Transformation Preset Selection -->
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>
+          Select Transformation Preset
+        </div>
+      </div>
+      <div class="presets-grid" id="presets-grid">
+        <!-- Injected dynamically by app.js -->
+      </div>
+    </div>
+
+    <!-- 9:16 Vertical Reframing Mode -->
+    <div class="card" id="framing-card">
+      <div class="card-header">
+        <div class="card-title">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect><line x1="12" y1="18" x2="12.01" y2="18"></line></svg>
+          9:16 Vertical Reframing Mode
+        </div>
+        <span class="pill-badge" id="framing-badge">Cinematic Blur</span>
+      </div>
+      <p class="field-hint" style="margin-bottom: 12px;">Choose how widescreen footage is framed for 9:16 vertical:</p>
+      <div class="pos-selector">
+        <label class="pos-card selected" id="frame-card-blur" onclick="selectFraming('blur')">
+          <input type="radio" name="framing-mode" value="blur" checked style="display:none">
+          <span class="pos-icon">✨</span>
+          <div class="pos-name">Cinematic Blur</div>
+          <div class="pos-desc">100% video visible + ambient blur</div>
+        </label>
+        <label class="pos-card" id="frame-card-crop" onclick="selectFraming('crop')">
+          <input type="radio" name="framing-mode" value="crop" style="display:none">
+          <span class="pos-icon">✂️</span>
+          <div class="pos-name">Action Center Crop</div>
+          <div class="pos-desc">Full bleed (Focuses on character/face)</div>
+        </label>
+      </div>
+    </div>
+
+    <!-- Audio & Voiceover Treatment Selection -->
+    <div class="card" id="audio-treatment-card">
+      <div class="card-header">
+        <div class="card-title">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg>
+          Audio & Voiceover Treatment
+        </div>
+        <span class="pill-badge" id="audio-badge">Original + Outro Hook</span>
+      </div>
+      <p class="field-hint" style="margin-bottom: 12px;">Prevent double voiceovers: Choose how dialogue and AI speech are mixed:</p>
+      <div class="audio-selector">
+        <label class="audio-card selected" id="audio-card-outro_hook" onclick="selectAudioMode('outro_hook')">
+          <input type="radio" name="audio-mode" value="outro_hook" checked style="display:none">
+          <span class="audio-card-icon">📢</span>
+          <div class="audio-card-content">
+            <div class="audio-card-title">Original + Outro Hook <span class="audio-card-tag">Recommended</span></div>
+            <div class="audio-card-desc">Keeps 100% of the movie dialogue. AI hook speaks at the end: <em>"Follow, like and comment for movie title!"</em></div>
+          </div>
+        </label>
+        <label class="audio-card" id="audio-card-original_only" onclick="selectAudioMode('original_only')">
+          <input type="radio" name="audio-mode" value="original_only" style="display:none">
+          <span class="audio-card-icon">🔊</span>
+          <div class="audio-card-content">
+            <div class="audio-card-title">100% Original Audio Only</div>
+            <div class="audio-card-desc">No AI voiceover added. Maintains source movie audio & music raw and uninterrupted.</div>
+          </div>
+        </label>
+        <label class="audio-card" id="audio-card-full_ai" onclick="selectAudioMode('full_ai')">
+          <input type="radio" name="audio-mode" value="full_ai" style="display:none">
+          <span class="audio-card-icon">🎙️</span>
+          <div class="audio-card-content">
+            <div class="audio-card-title">Full AI Narration</div>
+            <div class="audio-card-desc">Continuous AI recap narration from start to finish. Original background sound is ducked.</div>
+          </div>
+        </label>
+        <label class="audio-card" id="audio-card-mute_original" onclick="selectAudioMode('mute_original')">
+          <input type="radio" name="audio-mode" value="mute_original" style="display:none">
+          <span class="audio-card-icon">🔇</span>
+          <div class="audio-card-content">
+            <div class="audio-card-title">Mute Original (AI Only)</div>
+            <div class="audio-card-desc">Original video sound is completely silenced. Only the neural AI voiceover plays.</div>
+          </div>
+        </label>
+      </div>
+    </div>
+
+    <!-- Cinematic Movie Color Grade Selection -->
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><path d="m4.93 4.93 4.24 4.24"></path><path d="m14.83 9.17 4.24-4.24"></path><path d="m14.83 14.83 4.24 4.24"></path><path d="m9.17 14.83-4.24 4.24"></path><circle cx="12" cy="12" r="4"></circle></svg>
+          Cinematic Movie Color Grade
+        </div>
+        <span class="pill-badge" id="grade-badge">CapCut Viral (Teal & Orange)</span>
+      </div>
+      <p class="field-hint" style="margin-bottom: 12px;">Choose a cinematic look or select <strong>Clean Original</strong> to keep exact source colors from the link.</p>
+      <div class="color-grades-grid" id="color-grades-grid">
+        <!-- Injected dynamically by app.js -->
+      </div>
+    </div>
+
+    <!-- Graphic Watermark Overlay & Branding -->
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg>
+          Watermark Overlay & Placement
+        </div>
+      </div>
+      <div class="watermark-preview-box">
+        <div class="watermark-thumb-wrap">
+          <img src="assets/watermark.png" alt="Channel Watermark" class="watermark-thumb">
+        </div>
+        <div class="watermark-info">
+          <div class="watermark-title">BRAT GIST & ENTERTAINMENT</div>
+          <div class="watermark-sub">Official Watermark Overlay (Scaled & Centered with Transparency)</div>
+        </div>
+      </div>
+      <div class="form-group" style="margin-top: 14px;">
+        <label class="field-label">Watermark Style & Logo Replacement</label>
+        <p class="field-hint" style="margin-bottom: 8px;">Eliminate other channels' logos (e.g. UTRENDZ TV, TikTok IDs) with your branding:</p>
+        <div class="pos-selector" style="grid-template-columns: 1fr 1fr;">
+          <label class="pos-card selected" id="wm-style-cover" onclick="selectWatermarkStyle('cover')">
+            <input type="radio" name="watermark-style" value="cover" checked style="display:none">
+            <span class="pos-icon">🛡️</span>
+            <div class="pos-name">Cover & Replace Logo</div>
+            <div class="pos-desc">Blurs old logo & stamps your channel branding</div>
+          </label>
+          <label class="pos-card" id="wm-style-transparent" onclick="selectWatermarkStyle('transparent')">
+            <input type="radio" name="watermark-style" value="transparent" style="display:none">
+            <span class="pos-icon">✨</span>
+            <div class="pos-name">Transparent Overlay</div>
+            <div class="pos-desc">Clean logo without background blur</div>
+          </label>
+        </div>
+      </div>
+      <div class="form-group" style="margin-top: 14px;">
+        <label class="field-label">Watermark Placement On Video</label>
+        <div class="pos-selector">
+          <label class="pos-card selected" id="pos-card-top" onclick="selectWatermarkPos('top')">
+            <input type="radio" name="watermark-pos" value="top" checked style="display:none">
+            <span class="pos-icon">⬆️</span>
+            <div class="pos-name">Top</div>
+            <div class="pos-desc">Covers Top Logos</div>
+          </label>
+          <label class="pos-card" id="pos-card-middle" onclick="selectWatermarkPos('middle')">
+            <input type="radio" name="watermark-pos" value="middle" style="display:none">
+            <span class="pos-icon">🎯</span>
+            <div class="pos-name">Middle</div>
+            <div class="pos-desc">Centered</div>
+          </label>
+          <label class="pos-card" id="pos-card-bottom" onclick="selectWatermarkPos('bottom')">
+            <input type="radio" name="watermark-pos" value="bottom" style="display:none">
+            <span class="pos-icon">⬇️</span>
+            <div class="pos-name">Bottom</div>
+            <div class="pos-desc">Above Captions</div>
+          </label>
+          <label class="pos-card" id="pos-card-none" onclick="selectWatermarkPos('none')">
+            <input type="radio" name="watermark-pos" value="none" style="display:none">
+            <span class="pos-icon">🚫</span>
+            <div class="pos-name">None</div>
+            <div class="pos-desc">No Overlay</div>
+          </label>
+        </div>
+      </div>
+      <div class="form-group" style="margin-top: 14px;">
+        <label for="watermark-input" class="field-label">Channel Handle Badge (Caption Overlay)</label>
+        <input type="text" id="watermark-input" class="text-input" value="@the_spoiltbrat1" placeholder="@YourChannel">
+      </div>
+    </div>
+
+    <!-- AI, Movie Identification & Branding Customization -->
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
+          Topic / Celebrity Details & Viral Outro Hook
+        </div>
+      </div>
+      <div class="form-grid">
+        <div class="form-group">
+          <label for="custom-movie" class="field-label" id="label-custom-topic">Topic, Celebrity or Movie Title</label>
+          <input type="text" id="custom-movie" class="text-input" placeholder="e.g. Medikal & Fella Makafui at Shatta Fest (Leave blank to auto-detect with AI)">
+          <p class="field-hint">Enter custom topic/celebrities or let Gemini Vision auto-identify the event & scene!</p>
+        </div>
+        <div class="form-group">
+          <label for="custom-music" class="field-label">Music / Song Track</label>
+          <input type="text" id="custom-music" class="text-input" placeholder="e.g. Mary On A Cross - Ghost (Slowed)">
+          <p class="field-hint">Audio track name for professional description credit.</p>
+        </div>
+        <div class="form-group">
+          <label class="field-label">Outro Strategy (Viral Retention Loop)</label>
+          <div class="cta-selector">
+            <label class="cta-card selected" id="cta-card-comment" onclick="selectCta('comment_for_title')">
+              <input type="radio" name="outro-cta" value="comment_for_title" checked style="display:none">
+              <div class="cta-title">💬 "Comment for Title!"</div>
+              <div class="cta-sub">Ends with: <em>"Like, follow and comment for the movie title!"</em> Drives 10x comment section engagement.</div>
+            </label>
+            <label class="cta-card" id="cta-card-reveal" onclick="selectCta('reveal')">
+              <input type="radio" name="outro-cta" value="reveal" style="display:none">
+              <div class="cta-title">🎬 Direct Reveal</div>
+              <div class="cta-sub">Announces movie title in narration and invites viewers to follow for more.</div>
+            </label>
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="custom-angle" class="field-label">Custom Narration Angle / Note (Optional)</label>
+          <input type="text" id="custom-angle" class="text-input" placeholder="e.g. Focus on the emotional confrontation and betrayal">
+        </div>
+      </div>
+    </div>
+
+    <!-- Submit Action Button -->
+    <div class="action-footer">
+      <button id="btn-generate" class="btn-primary" onclick="startGeneration()">
+        <span class="btn-icon">⚡</span>
+        <span class="btn-text" id="btn-submit-text">Generate 9:16 YouTube Short</span>
+      </button>
+    </div>
+
+    <!-- Processing Modal Overlay -->
+    <div id="modal-process" class="modal-overlay">
+      <div class="modal-card">
+        <div class="loader-orbit">
+          <div class="orbit-circle"></div>
+          <div class="orbit-core">🎬</div>
+        </div>
+        <h3 id="process-title" class="process-title">Processing Short...</h3>
+        <p id="process-status" class="process-status">Uploading high-resolution video stream...</p>
+
+        <div class="progress-bar-bg">
+          <div id="progress-bar-fill" class="progress-bar-fill"></div>
+        </div>
+        <span id="progress-percent" class="progress-percent">15%</span>
+
+        <div class="steps-flow">
+          <div class="step-item active" id="step-upload">1. Upload</div>
+          <div class="step-item" id="step-ai">2. Multimodal AI</div>
+          <div class="step-item" id="step-tts">3. Voiceover</div>
+          <div class="step-item" id="step-render">4. 9:16 Render</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Result View Screen -->
+    <div id="section-result" class="card result-card" style="display: none;">
+      <div class="card-header">
+        <div class="card-title">🎉 Your YouTube Short is Ready!</div>
+        <span class="pill-badge-success">1080x1920 60fps Ready</span>
+      </div>
+
+      <div class="result-player-container">
+        <video id="result-player" playsinline controls loop class="result-video"></video>
+      </div>
+
+      <!-- Identified Badges -->
+      <div class="meta-badges-row">
+        <span id="badge-movie" class="meta-pill">🍿 Movie: Auto-Detected</span>
+        <span id="badge-music" class="meta-pill">🎵 Music: Sound Track</span>
+      </div>
+
+      <div class="seo-card">
+        <div class="seo-field">
+          <span class="seo-label">AI SEO TITLE</span>
+          <div class="seo-row">
+            <span id="result-title" class="seo-value">Curiosity Hook Title #Shorts</span>
+            <button class="copy-btn" onclick="copyText('result-title')">Copy</button>
+          </div>
+        </div>
+        <div class="seo-field">
+          <span class="seo-label">SCRIPT NARRATION</span>
+          <div class="seo-row">
+            <span id="result-script" class="seo-value">Spoken script text...</span>
+            <button class="copy-btn" onclick="copyText('result-script')">Copy</button>
+          </div>
+        </div>
+        <div class="seo-field">
+          <div class="seo-row" style="margin-bottom: 6px;">
+            <span class="seo-label">FULL VIRAL YOUTUBE DESCRIPTION & DISCLAIMER</span>
+            <button class="copy-btn highlight" onclick="copyText('result-desc')">📋 Copy Full Description</button>
+          </div>
+          <pre id="result-desc" class="desc-preview-box">Loading description...</pre>
+        </div>
+      </div>
+
+      <div class="result-actions">
+        <a id="btn-download" class="btn-primary" download="short.mp4">
+          <span>⬇️</span> Download 1080p MP4
+        </a>
+        <button id="btn-youtube-upload" class="btn-youtube" onclick="uploadToYouTube()">
+          <span>📤</span> Upload Directly to YouTube
+        </button>
+        <button id="btn-create-another" class="btn-secondary" onclick="resetStudio()">
+          <span>🔄</span> Create Another
+        </button>
+      </div>
+    </div>
+
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

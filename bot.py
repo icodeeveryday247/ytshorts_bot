@@ -1,0 +1,510 @@
+"""Unified Telegram Bot & Mini App Controller for Shorts Studio Pro."""
+import os
+import sys
+import re
+import uuid
+import time
+import logging
+import asyncio
+from pathlib import Path
+
+if sys.platform == "win32":
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
+from telegram import (
+    Update, InlineKeyboardButton, InlineKeyboardMarkup, 
+    WebAppInfo, MenuButtonWebApp
+)
+from telegram.ext import (
+    Application, CommandHandler, MessageHandler,
+    CallbackQueryHandler, ContextTypes, filters
+)
+
+import config
+import server
+from pipeline import ingest, script, tts, captions, render, upload
+
+logging.basicConfig(
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    level=logging.INFO
+)
+logger = logging.getLogger("bot")
+
+# Regex helpers
+URL_REGEX = re.compile(r'https?://\S+')
+RANGE_REGEX = re.compile(r'\b(\d+)\s*-\s*(\d+)\b')
+
+def get_webapp_url() -> str:
+    """Returns accessible WebApp URL (fallback to local server)."""
+    return config.WEBAPP_URL or f"http://localhost:{config.WEBAPP_PORT}"
+
+async def guard(update: Update) -> bool:
+    """Checks if the user is authorized when ALLOWED_USER_IDS is set."""
+    if not config.ALLOWED_USER_IDS:
+        return True
+    uid = update.effective_user.id
+    if uid in config.ALLOWED_USER_IDS:
+        return True
+    if update.effective_message:
+        await update.effective_message.reply_text(
+            f"⛔ Not authorized. Your Telegram ID is `{uid}`.\nAdd it to `ALLOWED_USER_IDS` in `.env` to enable access.",
+            parse_mode="Markdown"
+        )
+    return False
+
+def get_preset_markup(job_id: str) -> InlineKeyboardMarkup:
+    """Generates inline buttons for style presets."""
+    buttons = []
+    for key, p in config.PRESETS.items():
+        buttons.append([InlineKeyboardButton(p["title"], callback_data=f"preset:{job_id}:{key}")])
+    return InlineKeyboardMarkup(buttons)
+
+async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Start command welcome handler; configures the Telegram Mini App Menu Button."""
+    if not await guard(update):
+        return
+
+    webapp_url = get_webapp_url()
+
+    # Configure Telegram Chat Menu Button to launch Mini App directly
+    try:
+        if config.WEBAPP_URL:
+            await context.bot.set_chat_menu_button(
+                chat_id=update.effective_chat.id,
+                menu_button=MenuButtonWebApp(text="🚀 Shorts Studio", web_app=WebAppInfo(url=webapp_url))
+            )
+    except Exception as e:
+        logger.warning(f"Could not set chat menu button: {e}")
+
+    welcome_text = (
+        "🎬 **Welcome to Shorts Studio Pro!**\n\n"
+        "Transform raw videos and social clips into **high-retention 9:16 YouTube Shorts** with AI multimodal narration, bouncing karaoke subtitles, and cinematic color grading.\n\n"
+        "⚡ **Two Ways to Create:**\n\n"
+        "1️⃣ **Telegram Mini App (Recommended)**:\n"
+        "• Supports long videos (up to 15 mins) & large files (up to **500 MB**)\n"
+        "• Interactive visual timeline scrubber to trim the exact 30s cut\n"
+        "• Real-time progress bar and browser video preview\n\n"
+        "2️⃣ **Direct In-Chat Mode**:\n"
+        "• Paste any video link (TikTok, Instagram, Twitter/X, YouTube CC, Archive.org)\n"
+        "• Upload a video clip directly from your phone camera roll (<=20MB)"
+    )
+
+    keyboard = [
+        [InlineKeyboardButton("🚀 Launch Shorts Studio (Mini App)", web_app=WebAppInfo(url=webapp_url))],
+        [InlineKeyboardButton("⚙️ System Status", callback_data="btn_settings")]
+    ]
+
+    await update.message.reply_text(
+        welcome_text,
+        reply_markup=InlineKeyboardMarkup(keyboard),
+        parse_mode="Markdown"
+    )
+
+async def settings_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Displays system configuration status."""
+    if not await guard(update):
+        return
+
+    status_text = (
+        "⚙️ **System Configuration Status:**\n\n"
+        f"• **Multimodal AI**: {'✅ Active (Gemini Vision)' if config.GEMINI_API_KEY else '❌ Missing API Key'}\n"
+        f"• **Active Model**: `{config.GEMINI_MODELS[0]}`\n"
+        f"• **YouTube API**: {'✅ Connected' if config.YOUTUBE_TOKEN_FILE.exists() else '⚠️ Run python -m pipeline.upload once'}\n"
+        f"• **Channel Watermark**: `{config.DEFAULT_WATERMARK}`\n"
+        f"• **Default Voice**: `{config.DEFAULT_VOICE}`\n"
+        f"• **Mini App URL**: `{get_webapp_url()}`\n"
+        f"• **Target Resolution**: {config.TARGET_WIDTH}x{config.TARGET_HEIGHT} (9:16 Vertical)\n"
+        f"• **Adaptive Layout**: Skips background blur on 9:16 vertical clips (2.5x speed boost)"
+    )
+    if update.message:
+        await update.message.reply_text(status_text, parse_mode="Markdown")
+    elif update.callback_query:
+        await update.callback_query.message.reply_text(status_text, parse_mode="Markdown")
+
+async def clean_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Cleans temporary work directories to free up storage space."""
+    if not await guard(update):
+        return
+
+    cleaned = 0
+    if config.WORK_DIR.exists():
+        for item in config.WORK_DIR.iterdir():
+            try:
+                if item.is_dir():
+                    import shutil
+                    shutil.rmtree(item, ignore_errors=True)
+                    cleaned += 1
+                elif item.is_file() and item.name.startswith("source"):
+                    item.unlink()
+                    cleaned += 1
+            except Exception:
+                pass
+    await update.message.reply_text(f"🧹 Cleaned up {cleaned} cached job folders from storage.")
+
+async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handles video URLs sent in chat with optional range slicing."""
+    if not await guard(update):
+        return
+
+    text = update.message.text or ""
+    m = URL_REGEX.search(text)
+    if not m:
+        await update.message.reply_text(
+            "Please send a valid video link or tap **🚀 Launch Shorts Studio** to upload large video files.",
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("🚀 Launch Shorts Studio", web_app=WebAppInfo(url=get_webapp_url()))
+            ]]),
+            parse_mode="Markdown"
+        )
+        return
+
+    url = m.group(0)
+    rest = text.replace(url, " ")
+
+    # Check for timestamp range like "30-65"
+    r = RANGE_REGEX.search(rest)
+    start, end = (int(r.group(1)), int(r.group(2))) if r else (None, None)
+    note = RANGE_REGEX.sub("", rest).strip()
+
+    job_id = uuid.uuid4().hex[:8]
+    job_dir = config.WORK_DIR / job_id
+    job_dir.mkdir(parents=True, exist_ok=True)
+
+    status_msg = await update.message.reply_text("🔎 Inspecting video link...")
+    info = await asyncio.to_thread(ingest.probe_source, url)
+
+    slice_info = f"\n⏱️ **Slice Selected**: `{start}s - {end}s`" if start is not None else ""
+    note_info = f"\n📝 **Angle**: _{note}_" if note else ""
+
+    context.bot_data.setdefault("jobs", {})[job_id] = {
+        "url": url,
+        "job_dir": job_dir,
+        "start": start,
+        "end": end,
+        "note": note,
+        "info": info,
+        "user_id": update.effective_user.id
+    }
+
+    await status_msg.edit_text(
+        f"🔗 **Source Verified:**\n`{info.title}`\n📜 **License**: {info.license}{slice_info}{note_info}\n\nSelect a Transformation Preset to generate your YouTube Short:",
+        reply_markup=get_preset_markup(job_id),
+        parse_mode="Markdown"
+    )
+
+async def handle_video_file(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handles direct video files sent to the bot (subject to Telegram 20MB bot limit)."""
+    if not await guard(update):
+        return
+
+    msg = update.message
+    video_obj = msg.video or msg.document
+    if not video_obj:
+        return
+
+    if video_obj.file_size and video_obj.file_size > 20 * 1024 * 1024:
+        await msg.reply_text(
+            "⚠️ **File Exceeds Telegram's 20MB Bot Limit**\n\n"
+            "The standard Telegram Bot API cannot download files larger than 20MB directly in chat.\n\n"
+            "👉 **Solution**: Tap the button below to upload up to **500 MB** directly through the Mini App!",
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("🚀 Open Shorts Studio (Up to 500MB)", web_app=WebAppInfo(url=get_webapp_url()))
+            ]]),
+            parse_mode="Markdown"
+        )
+        return
+
+    caption = msg.caption or ""
+    r = RANGE_REGEX.search(caption)
+    start, end = (int(r.group(1)), int(r.group(2))) if r else (None, None)
+    note = RANGE_REGEX.sub("", caption).strip()
+
+    status_msg = await msg.reply_text("📥 Receiving video file from Telegram...")
+    job_id = uuid.uuid4().hex[:8]
+    job_dir = config.WORK_DIR / job_id
+    job_dir.mkdir(parents=True, exist_ok=True)
+    local_file_path = job_dir / "source.mp4"
+
+    tg_file = await video_obj.get_file()
+    await tg_file.download_to_drive(local_file_path)
+
+    context.bot_data.setdefault("jobs", {})[job_id] = {
+        "local_file": local_file_path,
+        "job_dir": job_dir,
+        "start": start,
+        "end": end,
+        "note": note,
+        "title": caption[:60] if caption else f"Uploaded Video {job_id}",
+        "user_id": update.effective_user.id
+    }
+
+    await status_msg.edit_text(
+        "✅ **Video Received!**\nSelect a Transformation Preset to generate your YouTube Short:",
+        reply_markup=get_preset_markup(job_id),
+        parse_mode="Markdown"
+    )
+
+async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handles callback queries from inline buttons."""
+    if not await guard(update):
+        return
+
+    query = update.callback_query
+    await query.answer()
+
+    data = query.data
+    if data == "btn_settings":
+        return await settings_command(update, context)
+
+    if data.startswith("preset:"):
+        _, job_id, preset_key = data.split(":")
+        job = context.bot_data.get("jobs", {}).get(job_id)
+        if not job:
+            return await query.edit_message_text("❌ Session expired. Please send the link or video again.")
+
+        preset = config.PRESETS.get(preset_key, config.PRESETS["recap"])
+        status_msg = await query.edit_message_text(f"⏳ **Step 1/4**: Ingesting video stream ({preset['title']})...")
+
+        # Run pipeline asynchronously in background task
+        asyncio.create_task(run_chat_job(context.application, status_msg, job_id, preset_key, job))
+
+    elif data.startswith("up:"):
+        _, job_id = data.split(":")
+        job = context.bot_data.get("jobs", {}).get(job_id)
+        if not job or "output_video" not in job:
+            return await query.message.reply_text("❌ Video file expired. Please generate it again.")
+
+        status_msg = await query.message.reply_text("🚀 Uploading to YouTube Shorts via YouTube Data API...")
+        res = await asyncio.to_thread(
+            upload.upload_short,
+            video_path=job["output_video"],
+            title=job.get("seo_title", "Viral Short #Shorts"),
+            description=job.get("seo_desc", "#Shorts #Viral"),
+            tags=job.get("seo_tags", ["Shorts", "Viral"])
+        )
+
+        if res.get("status") == "success":
+            await status_msg.edit_text(
+                f"🎉 **Uploaded Successfully to YouTube!**\n\n"
+                f"🔗 [Watch Short on YouTube]({res['video_url']})\n"
+                f"📌 Status: Saved as `{res['privacy']}` for review in YouTube Studio.",
+                parse_mode="Markdown"
+            )
+        else:
+            await status_msg.edit_text(f"⚠️ **YouTube Upload Notice**:\n{res.get('message', 'Upload error')}")
+
+async def run_chat_job(app: Application, status_msg, job_id: str, preset_key: str, job: dict):
+    """Executes the pipeline for chat interactions with decoupled concurrency."""
+    job_dir = job["job_dir"]
+    preset = config.PRESETS.get(preset_key, config.PRESETS["recap"])
+    meta_dict = {}
+
+    try:
+        # Step 1: Ingest or verify source
+        if "local_file" in job:
+            clip_path = job["local_file"]
+            title = job.get("title", "Uploaded Video")
+            meta_dict = {"title": title}
+        else:
+            clip_path, meta_dict = await asyncio.to_thread(
+                ingest.download_clip, job["url"], job_dir, start=job.get("start"), end=job.get("end")
+            )
+            title = job["info"].title or meta_dict.get("title") or clip_path.stem
+
+        dur_info = await asyncio.to_thread(render.probe_video_stream, clip_path)
+        effective_dur = min(max(dur_info["duration"], 10.0), config.MAX_SHORT_DURATION)
+
+        # Parse user note for optional custom movie, song, color grade, or watermark overrides
+        note_text = job.get("note", "")
+        custom_movie = ""
+        custom_music = ""
+        chosen_grade = "warm_blockbuster"
+        chosen_pos = "top"
+
+        m_movie = re.search(r'(?:movie|film|title)\s*:\s*([^,\n]+)', note_text, re.I)
+        if m_movie:
+            custom_movie = m_movie.group(1).strip()
+        m_song = re.search(r'(?:song|music|audio)\s*:\s*([^,\n]+)', note_text, re.I)
+        if m_song:
+            custom_music = m_song.group(1).strip()
+        m_grade = re.search(r'(?:grade|color|filter)\s*:\s*([a-zA-Z0-9_-]+)', note_text, re.I)
+        if m_grade:
+            raw_grade = m_grade.group(1).lower().strip()
+            if raw_grade in config.COLOR_GRADES:
+                chosen_grade = raw_grade
+        m_pos = re.search(r'(?:logo|watermark|pos)\s*:\s*([a-zA-Z]+)', note_text, re.I)
+        if m_pos:
+            raw_pos = m_pos.group(1).lower().strip()
+            if raw_pos in config.WATERMARK_POSITIONS or raw_pos == "none":
+                chosen_pos = raw_pos
+
+        # Step 2: AI Script & Audio Treatment
+        chosen_audio_mode = "outro_hook"
+        m_audio = re.search(r'(?:audio|voice|voiceover)\s*:\s*([a-zA-Z_-]+)', note_text, re.I)
+        if m_audio:
+            raw_audio = m_audio.group(1).lower().strip()
+            if raw_audio in ("original", "raw", "original_only"):
+                chosen_audio_mode = "original_only"
+            elif raw_audio in ("recap", "full", "full_ai"):
+                chosen_audio_mode = "full_ai"
+            elif raw_audio in ("mute", "mute_original"):
+                chosen_audio_mode = "mute_original"
+            elif raw_audio in ("outro", "outro_hook", "hook"):
+                chosen_audio_mode = "outro_hook"
+
+        script_data = None
+        voice_file = None
+        ass_file = None
+        voice_delay_sec = 0.0
+
+        if preset_key != "quick_transform":
+            await status_msg.edit_text(f"🎙️ **Step 2/4**: Multimodal AI Vision & Scripting ({preset['title']})...")
+            script_data = await asyncio.to_thread(
+                script.generate_script,
+                title=title,
+                mode=preset_key,
+                note=note_text,
+                seconds=effective_dur,
+                video_path=clip_path,
+                job_dir=job_dir,
+                custom_movie_title=custom_movie,
+                custom_music_track=custom_music,
+                outro_cta="comment_for_title",
+                source_meta=meta_dict
+            )
+
+            voice = preset.get("voice", config.DEFAULT_VOICE)
+            voice_path = job_dir / "voice.mp3"
+            ass_path = job_dir / "cap.ass"
+
+            if chosen_audio_mode == "original_only":
+                voice_file = None
+                ass_path = job_dir / "watermark.ass"
+                captions.write_karaoke_ass([], ass_path, watermark=config.DEFAULT_WATERMARK)
+                ass_file = "watermark.ass"
+                voice_delay_sec = 0.0
+            elif chosen_audio_mode == "outro_hook":
+                outro_text = "Follow, like and comment for movie title and more videos!"
+                words = await tts.synthesize_voiceover(outro_text, voice, voice_path)
+                voice_info = await asyncio.to_thread(render.probe_video_stream, voice_path)
+                voice_dur = voice_info.get("duration", 3.2)
+                voice_delay_sec = max(0.0, effective_dur - voice_dur - 0.3)
+                captions.write_karaoke_ass(words, ass_path, watermark=config.DEFAULT_WATERMARK, time_offset=voice_delay_sec)
+                voice_file = "voice.mp3"
+                ass_file = "cap.ass"
+            else:
+                words = await tts.synthesize_voiceover(script_data["narration"], voice, voice_path)
+                captions.write_karaoke_ass(words, ass_path, watermark=config.DEFAULT_WATERMARK, time_offset=0.0)
+                voice_file = "voice.mp3"
+                ass_file = "cap.ass"
+                voice_delay_sec = 0.0
+        else:
+            chosen_audio_mode = "original_only"
+            ass_path = job_dir / "watermark.ass"
+            captions.write_karaoke_ass([], ass_path, watermark=config.DEFAULT_WATERMARK)
+            voice_file = None
+            ass_file = "watermark.ass"
+
+        chosen_format = "short"
+        m_format = re.search(r'(?:format|type|length)\s*:\s*(long|full|short)', note_text, re.I)
+        if m_format:
+            chosen_format = "long" if m_format.group(1).lower() in ("long", "full") else "short"
+
+        # Step 3: Pure FFmpeg Adaptive Render (CPU Semaphore Locked)
+        format_label = "9:16 Short" if chosen_format == "short" else "Long-Form Video"
+        await status_msg.edit_text(f"🎬 **Step 3/4**: Rendering {format_label} (watermark overlay & cinematic color grade)...")
+        async with server.RENDER_SEMAPHORE:
+            out_path = await asyncio.to_thread(
+                render.render_short,
+                job_dir=job_dir,
+                clip_filename=clip_path.name,
+                voice_filename=voice_file,
+                subtitles_filename=ass_file,
+                out_filename="short.mp4" if chosen_format == "short" else "video.mp4",
+                mode=preset_key,
+                color_grade=chosen_grade,
+                watermark_pos=chosen_pos,
+                video_format=chosen_format,
+                audio_mode=chosen_audio_mode,
+                voice_delay_sec=voice_delay_sec,
+                watermark_style="cover"
+            )
+
+        job["output_video"] = out_path
+        seo_title = script_data["title"] if script_data else f"{title} #Shorts"
+        content_type = "gist" if preset_key == "gist" else "movie"
+        seo_desc = script_data["description"] if script_data else script.format_viral_description(custom_movie or title, custom_music or "Original Sound", ["Shorts", "Viral", "edit"], content_type=content_type)
+        seo_tags = script_data.get("hashtags", ["Shorts", "Viral"]) if script_data else ["Shorts", "Viral"]
+
+        job["seo_title"] = seo_title
+        job["seo_desc"] = seo_desc
+        job["seo_tags"] = seo_tags
+
+        # Step 4: Deliver to Telegram User
+        await status_msg.edit_text("✅ **Step 4/4**: Uploading video to Telegram...")
+
+        caption_header = f"🎬 **Generated YouTube Short**\n\n📌 **Title**: {seo_title}\n"
+        if script_data:
+            if script_data.get("movie_title"):
+                caption_header += f"🍿 **Movie**: {script_data['movie_title']}\n"
+            if script_data.get("music_track"):
+                caption_header += f"🎵 **Music**: {script_data['music_track']}\n"
+            caption_header += f"\n📝 **Script**: _{script_data['narration']}_\n"
+
+        upload_kb = InlineKeyboardMarkup([[
+            InlineKeyboardButton("📤 Upload to YouTube Shorts", callback_data=f"up:{job_id}")
+        ]])
+
+        with open(out_path, "rb") as video_file:
+            await status_msg.message.reply_video(
+                video=video_file,
+                caption=caption_header[:1024],
+                parse_mode="Markdown",
+                reply_markup=upload_kb,
+                supports_streaming=True,
+                width=config.TARGET_WIDTH,
+                height=config.TARGET_HEIGHT
+            )
+        await status_msg.delete()
+
+    except Exception as e:
+        logger.exception(f"Chat job {job_id} failed: {e}")
+        await status_msg.edit_text(f"❌ Transformation error: {str(e)[:300]}")
+
+async def post_init(application: Application):
+    """Initializes the background web server on bot startup."""
+    await server.start_web_server()
+
+def main():
+    """Starts the Telegram Bot and background Mini App server."""
+    if not config.TELEGRAM_BOT_TOKEN:
+        print("❌ Error: TELEGRAM_BOT_TOKEN is missing in .env!", flush=True)
+        return
+
+    app = (
+        Application.builder()
+        .token(config.TELEGRAM_BOT_TOKEN)
+        .post_init(post_init)
+        .read_timeout(120)
+        .write_timeout(120)
+        .connect_timeout(30)
+        .pool_timeout(60)
+        .build()
+    )
+
+    app.add_handler(CommandHandler(["start", "help"], start_command))
+    app.add_handler(CommandHandler("settings", settings_command))
+    app.add_handler(CommandHandler("clean", clean_command))
+    app.add_handler(CallbackQueryHandler(on_callback))
+    app.add_handler(MessageHandler(filters.VIDEO | filters.Document.VIDEO, handle_video_file))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
+
+    print(f"🚀 Shorts Studio Pro Bot & Mini App Server are running!", flush=True)
+    app.run_polling()
+
+if __name__ == "__main__":
+    main()
