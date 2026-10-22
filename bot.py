@@ -26,12 +26,16 @@ from telegram.ext import (
 
 import config
 import server
-from pipeline import ingest, script, tts, captions, render, upload
+from pipeline import db, watcher, ingest, script, tts, captions, render, upload
 
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     level=logging.INFO
 )
+# Silence spammy HTTP polling access logs from drowning out pipeline logs on Render
+logging.getLogger("aiohttp.access").setLevel(logging.WARNING)
+logging.getLogger("httpx").setLevel(logging.WARNING)
+
 logger = logging.getLogger("bot")
 
 # Regex helpers
@@ -44,6 +48,9 @@ def get_webapp_url() -> str:
 
 async def guard(update: Update) -> bool:
     """Checks if the user is authorized when ALLOWED_USER_IDS is set."""
+    if update.effective_chat:
+        db.set_setting("notification_chat_id", str(update.effective_chat.id))
+
     if not config.ALLOWED_USER_IDS:
         return True
     uid = update.effective_user.id
@@ -81,16 +88,18 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             logger.warning(f"Could not set chat menu button: {e}")
 
     welcome_text = (
-        "🎬 **Welcome to Shorts Studio Pro!**\n\n"
-        "Transform raw videos and social clips into **high-retention 9:16 YouTube Shorts** with AI multimodal narration, bouncing karaoke subtitles, and cinematic color grading.\n\n"
-        "⚡ **Two Ways to Create:**\n\n"
-        "1️⃣ **Telegram Mini App (Recommended)**:\n"
-        "• Supports long videos (up to 15 mins) & large files (up to **500 MB**)\n"
-        "• Interactive visual timeline scrubber to trim the exact 30s cut\n"
-        "• Real-time progress bar and browser video preview\n\n"
-        "2️⃣ **Direct In-Chat Mode**:\n"
-        "• Paste any video link (TikTok, Instagram, Twitter/X, YouTube CC, Archive.org)\n"
-        "• Upload a video clip directly from your phone camera roll (<=20MB)"
+        "🎬 **Welcome to Shorts Studio Pro & Social Media Cross-Poster!**\n\n"
+        "Transform raw videos and social clips from TikTok, Instagram, Twitter/X, and YouTube into **viral 9:16 Shorts**.\n\n"
+        "⚡ **Features & Automation:**\n"
+        "• 🤖 **Social Media Watcher**: Automatically monitor profiles on TikTok, Instagram, X, or YouTube and auto-repost!\n"
+        "• 🛡️ **Mode A (Approval)**: System prepares video, SEO & captions, then sends preview to Telegram for your 1-tap approval.\n"
+        "• ⚡ **Mode B (Auto-Pilot)**: Fully autonomous publishing to YouTube as soon as a post goes live.\n"
+        "• 📱 **Mini App (Up to 500MB)**: In-app visual timeline scrubber and multi-preset rendering.\n\n"
+        "📌 **Quick Commands:**\n"
+        "• `/mode` — Switch between Approval Mode and Auto-Pilot\n"
+        "• `/watch` — Add/list monitored social accounts (`/watch add tiktok @user`)\n"
+        "• `/privacy` — Set YouTube upload privacy (`public`, `unlisted`, `private`)\n"
+        "• `/settings` — View system status and configuration"
     )
 
     keyboard = []
@@ -98,6 +107,11 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         keyboard.append([InlineKeyboardButton("🚀 Launch Shorts Studio (Mini App)", web_app=WebAppInfo(url=webapp_url))])
     elif webapp_url:
         keyboard.append([InlineKeyboardButton("🌐 Open Web App", url=webapp_url)])
+    
+    keyboard.append([
+        InlineKeyboardButton("⚙️ Mode Toggle", callback_data="btn_mode"),
+        InlineKeyboardButton("📡 Monitored Accounts", callback_data="btn_watch")
+    ])
     keyboard.append([InlineKeyboardButton("⚙️ System Status", callback_data="btn_settings")])
 
     try:
@@ -110,26 +124,189 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         logger.exception(f"Error sending start message with keyboard: {e}")
         await update.message.reply_text(welcome_text, parse_mode="Markdown")
 
+async def mode_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """View and toggle posting mode (Approval vs Auto-Pilot)."""
+    if not await guard(update):
+        return
+
+    current_mode = db.get_setting("global_mode", "approval")
+    mode_label = "🛡️ Mode A: Human-in-the-Loop Approval" if current_mode == "approval" else "⚡ Mode B: 100% Real-Time Auto-Pilot"
+
+    text = (
+        f"⚙️ **System Posting Mode Configuration**\n\n"
+        f"• **Current Setting**: **{mode_label}**\n\n"
+        f"**Posting Modes:**\n"
+        f"1️⃣ **Mode A: Human-in-the-Loop (Recommended)**\n"
+        f"Detects new posts on TikTok/Instagram/Twitter, formats to 9:16, generates AI title/description, and sends the video preview to this chat with `[Approve]` / `[Discard]` buttons.\n\n"
+        f"2️⃣ **Mode B: 100% Real-Time Auto-Pilot**\n"
+        f"Autonomous. Detects new clips, formats them, and uploads directly to YouTube without waiting for human approval.\n\n"
+        f"Select your desired posting mode:"
+    )
+    kb = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("🛡️ Mode A (Approval)", callback_data="set_mode:approval"),
+            InlineKeyboardButton("⚡ Mode B (Auto-Pilot)", callback_data="set_mode:autopilot")
+        ]
+    ])
+    if update.message:
+        await update.message.reply_text(text, reply_markup=kb, parse_mode="Markdown")
+    elif update.callback_query:
+        await update.callback_query.message.reply_text(text, reply_markup=kb, parse_mode="Markdown")
+
+async def privacy_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """View and toggle YouTube default upload privacy."""
+    if not await guard(update):
+        return
+
+    current_privacy = db.get_setting("youtube_privacy", "private")
+    text = (
+        f"🔒 **YouTube Upload Privacy Setting**\n\n"
+        f"• **Current Privacy**: `{current_privacy}`\n\n"
+        f"Select the default visibility for uploaded YouTube Shorts:"
+    )
+    kb = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("🔒 Private (Safe Review)", callback_data="set_privacy:private"),
+            InlineKeyboardButton("🔗 Unlisted", callback_data="set_privacy:unlisted"),
+            InlineKeyboardButton("🌍 Public (Live)", callback_data="set_privacy:public")
+        ]
+    ])
+    if update.message:
+        await update.message.reply_text(text, reply_markup=kb, parse_mode="Markdown")
+    elif update.callback_query:
+        await update.callback_query.message.reply_text(text, reply_markup=kb, parse_mode="Markdown")
+
+async def watch_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Manage monitored social media accounts & channels."""
+    if not await guard(update):
+        return
+
+    args = context.args or []
+    if not args or args[0].lower() == "list":
+        sources = db.list_sources()
+        if not sources:
+            msg = (
+                "📡 **No Monitored Social Accounts Yet.**\n\n"
+                "To add accounts to automatically watch:\n"
+                "• `/watch add tiktok @username`\n"
+                "• `/watch add instagram @username`\n"
+                "• `/watch add twitter @username`\n"
+                "• `/watch add youtube @channel`\n\n"
+                "Or provide any profile URL directly:\n"
+                "• `/watch add https://www.tiktok.com/@dailyviral`"
+            )
+            if update.message:
+                await update.message.reply_text(msg, parse_mode="Markdown")
+            elif update.callback_query:
+                await update.callback_query.message.reply_text(msg, parse_mode="Markdown")
+            return
+
+        text = f"📡 **Monitored Social Accounts ({len(sources)} total):**\n\n"
+        buttons = []
+        for s in sources:
+            status_icon = "🟢 Active" if s["enabled"] else "⏸️ Paused"
+            mode_tag = f"[{s['mode_override']}]" if s.get('mode_override') else f"[{db.get_setting('global_mode', 'approval')}]"
+            last_checked = s.get("last_checked_at") or "Not yet"
+            text += f"• **#{s['id']} {s['name']}** ({s['platform'].title()})\n"
+            text += f"  Status: {status_icon} | Mode: {mode_tag}\n"
+            text += f"  Target: `{s['target_url']}`\n"
+            text += f"  Last Checked: {last_checked}\n\n"
+
+            buttons.append([
+                InlineKeyboardButton(f"{'⏸️ Pause' if s['enabled'] else '▶️ Resume'} #{s['id']}", callback_data=f"src_toggle:{s['id']}"),
+                InlineKeyboardButton(f"🗑️ Delete #{s['id']}", callback_data=f"src_del:{s['id']}")
+            ])
+
+        buttons.append([InlineKeyboardButton("🔄 Scan All Accounts Now", callback_data="src_check_now")])
+
+        if update.message:
+            await update.message.reply_text(text, reply_markup=InlineKeyboardMarkup(buttons), parse_mode="Markdown")
+        elif update.callback_query:
+            await update.callback_query.message.reply_text(text, reply_markup=InlineKeyboardMarkup(buttons), parse_mode="Markdown")
+        return
+
+    subcmd = args[0].lower()
+    if subcmd == "add":
+        if len(args) < 2:
+            await update.message.reply_text("Usage: `/watch add <platform> <username_or_url>`\nExample: `/watch add tiktok @viralclips`", parse_mode="Markdown")
+            return
+
+        if len(args) == 2:
+            target = args[1]
+            platform = "auto"
+        else:
+            platform = args[1]
+            target = args[2]
+
+        new_id = db.add_source(platform=platform, handle_or_url=target)
+        source = db.get_source(new_id)
+        await update.message.reply_text(
+            f"✅ **Source Added Successfully!**\n\n"
+            f"• **ID**: `#{new_id}`\n"
+            f"• **Platform**: `{source['platform'].title()}`\n"
+            f"• **URL**: `{source['target_url']}`\n"
+            f"• **Check Interval**: Every {db.get_setting('check_interval_minutes', '15')} mins\n\n"
+            f"The system will automatically detect new uploads from this profile!",
+            parse_mode="Markdown"
+        )
+        return
+
+    elif subcmd in ("check", "scan", "now"):
+        status_msg = await update.message.reply_text("🔍 Scanning all monitored accounts for new posts...")
+        res = await watcher.check_all_monitored_sources(context.application)
+        await status_msg.edit_text(
+            f"✅ **Scan Complete!**\n\n"
+            f"• **Accounts Checked**: {res['sources_checked']}\n"
+            f"• **New Posts Triggered**: {res['new_posts']}"
+        )
+        return
+
+    elif subcmd in ("remove", "delete", "del"):
+        if len(args) < 2 or not args[1].isdigit():
+            await update.message.reply_text("Usage: `/watch remove <id>`\nExample: `/watch remove 1`", parse_mode="Markdown")
+            return
+        sid = int(args[1])
+        if db.delete_source(sid):
+            await update.message.reply_text(f"🗑️ Monitored source `#{sid}` deleted.", parse_mode="Markdown")
+        else:
+            await update.message.reply_text(f"❌ Source `#{sid}` not found.", parse_mode="Markdown")
+        return
+
 async def settings_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Displays system configuration status."""
     if not await guard(update):
         return
 
+    curr_mode = db.get_setting("global_mode", "approval")
+    mode_text = "🛡️ Mode A (Approval Required)" if curr_mode == "approval" else "⚡ Mode B (Real-Time Auto-Pilot)"
+    curr_privacy = db.get_setting("youtube_privacy", "private")
+    sources_count = len(db.list_sources(enabled_only=True))
+
     status_text = (
         "⚙️ **System Configuration Status:**\n\n"
+        f"• **Posting Mode**: `{mode_text}`\n"
+        f"• **YouTube Privacy**: `{curr_privacy}`\n"
+        f"• **Monitored Sources**: `{sources_count} active`\n"
         f"• **Multimodal AI**: {'✅ Active (Gemini Vision)' if config.GEMINI_API_KEY else '❌ Missing API Key'}\n"
-        f"• **Active Model**: `{config.GEMINI_MODELS[0]}`\n"
         f"• **YouTube API**: {'✅ Connected' if config.YOUTUBE_TOKEN_FILE.exists() else '⚠️ Run python -m pipeline.upload once'}\n"
         f"• **Channel Watermark**: `{config.DEFAULT_WATERMARK}`\n"
         f"• **Default Voice**: `{config.DEFAULT_VOICE}`\n"
-        f"• **Mini App URL**: `{get_webapp_url()}`\n"
         f"• **Target Resolution**: {config.TARGET_WIDTH}x{config.TARGET_HEIGHT} (9:16 Vertical)\n"
-        f"• **Adaptive Layout**: Skips background blur on 9:16 vertical clips (2.5x speed boost)"
+        f"• **Mini App URL**: `{get_webapp_url()}`"
     )
+    kb = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("⚙️ Change Mode", callback_data="btn_mode"),
+            InlineKeyboardButton("🔒 Change Privacy", callback_data="btn_privacy")
+        ],
+        [
+            InlineKeyboardButton("📡 Manage Monitored Sources", callback_data="btn_watch")
+        ]
+    ])
     if update.message:
-        await update.message.reply_text(status_text, parse_mode="Markdown")
+        await update.message.reply_text(status_text, reply_markup=kb, parse_mode="Markdown")
     elif update.callback_query:
-        await update.callback_query.message.reply_text(status_text, parse_mode="Markdown")
+        await update.callback_query.message.reply_text(status_text, reply_markup=kb, parse_mode="Markdown")
 
 async def clean_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Cleans temporary work directories to free up storage space."""
@@ -151,12 +328,63 @@ async def clean_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 pass
     await update.message.reply_text(f"🧹 Cleaned up {cleaned} cached job folders from storage.")
 
+async def logs_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Displays real-time diagnostic execution logs directly in Telegram."""
+    if not await guard(update):
+        return
+
+    logs = server.SYSTEM_LOGS[-25:]
+    if not logs:
+        text = "📋 **No execution logs recorded yet.**"
+    else:
+        log_text = "\n".join(logs)
+        text = f"📋 **Recent Pipeline Logs ({len(logs)} entries):**\n\n```text\n{log_text}\n```"
+
+    if len(text) > 4000:
+        text = text[:3985] + "\n```"
+
+    await update.message.reply_text(text, parse_mode="Markdown")
+
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Handles video URLs sent in chat with optional range slicing."""
     if not await guard(update):
         return
 
     text = update.message.text or ""
+
+    # Check if user is responding to title or description edit prompts
+    if context.user_data.get("editing_title_post_id"):
+        post_id = context.user_data.pop("editing_title_post_id")
+        new_title = text.strip()
+        db.update_post(post_id, seo_title=new_title)
+        await update.message.reply_text(
+            f"✅ **Title Updated!**\n\n✨ **New Title**: `{new_title}`\n\nReady to publish?",
+            reply_markup=InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton("🚀 Approve & Publish", callback_data=f"auto_appr:{post_id}"),
+                    InlineKeyboardButton("❌ Discard", callback_data=f"auto_disc:{post_id}")
+                ]
+            ]),
+            parse_mode="Markdown"
+        )
+        return
+
+    if context.user_data.get("editing_desc_post_id"):
+        post_id = context.user_data.pop("editing_desc_post_id")
+        new_desc = text.strip()
+        db.update_post(post_id, seo_desc=new_desc)
+        await update.message.reply_text(
+            f"✅ **Description Updated!**\n\n📝 **New Description**:\n_{new_desc[:250]}..._\n\nReady to publish?",
+            reply_markup=InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton("🚀 Approve & Publish", callback_data=f"auto_appr:{post_id}"),
+                    InlineKeyboardButton("❌ Discard", callback_data=f"auto_disc:{post_id}")
+                ]
+            ]),
+            parse_mode="Markdown"
+        )
+        return
+
     m = URL_REGEX.search(text)
     if not m:
         await update.message.reply_text(
@@ -265,6 +493,124 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     data = query.data
     if data == "btn_settings":
         return await settings_command(update, context)
+    elif data == "btn_mode":
+        return await mode_command(update, context)
+    elif data == "btn_privacy":
+        return await privacy_command(update, context)
+    elif data == "btn_watch":
+        return await watch_command(update, context)
+
+    # Posting Mode Toggles
+    if data.startswith("set_mode:"):
+        _, new_mode = data.split(":")
+        db.set_setting("global_mode", new_mode)
+        mode_label = "🛡️ Mode A: Approval Required" if new_mode == "approval" else "⚡ Mode B: 100% Real-Time Auto-Pilot"
+        await query.edit_message_text(f"✅ **Posting Mode Updated to {mode_label}!**\nUse `/mode` or `/settings` anytime to change.", parse_mode="Markdown")
+        return
+
+    # YouTube Privacy Toggles
+    if data.startswith("set_privacy:"):
+        _, new_privacy = data.split(":")
+        db.set_setting("youtube_privacy", new_privacy)
+        await query.edit_message_text(f"✅ **YouTube Upload Privacy Set to `{new_privacy}`!**", parse_mode="Markdown")
+        return
+
+    # Monitored Sources Controls
+    if data.startswith("src_toggle:"):
+        _, sid = data.split(":")
+        db.toggle_source(int(sid))
+        return await watch_command(update, context)
+    elif data.startswith("src_del:"):
+        _, sid = data.split(":")
+        db.delete_source(int(sid))
+        return await watch_command(update, context)
+    elif data == "src_check_now":
+        await query.edit_message_text("🔍 Scanning all accounts now...")
+        res = await watcher.check_all_monitored_sources(context.application)
+        await query.message.reply_text(
+            f"✅ **Scan Complete!**\n• Checked: {res['sources_checked']} sources\n• New posts queued: {res['new_posts']}"
+        )
+        return
+
+    # Post Approval Queue Handlers (Mode A)
+    if data.startswith("auto_appr:"):
+        _, post_id_str = data.split(":")
+        post_id = int(post_id_str)
+        post = db.get_post(post_id)
+        if not post or not post.get("rendered_video_path"):
+            return await query.message.reply_text("❌ Rendered video file expired or missing.")
+
+        video_path = Path(post["rendered_video_path"])
+        if not video_path.exists():
+            return await query.message.reply_text("❌ Rendered video file missing on disk.")
+
+        await query.edit_message_caption("🚀 **Uploading to YouTube Shorts via YouTube Data API...**")
+        db.update_post(post_id, status="uploading")
+        
+        res = await asyncio.to_thread(
+            upload.upload_short,
+            video_path=video_path,
+            title=post["seo_title"],
+            description=post["seo_desc"],
+            tags=post.get("seo_tags") or ["Shorts", "Viral"]
+        )
+
+        if res.get("status") == "success":
+            db.update_post(
+                post_id,
+                status="posted",
+                youtube_video_id=res.get("video_id", ""),
+                youtube_url=res.get("video_url", "")
+            )
+            await query.edit_message_caption(
+                f"🎉 **Published Successfully to YouTube Shorts!**\n\n"
+                f"✨ **Title**: {post['seo_title']}\n"
+                f"🔗 [Watch Short on YouTube]({res['video_url']})\n"
+                f"🔒 Status: Saved as `{res['privacy']}`.",
+                parse_mode="Markdown"
+            )
+        else:
+            db.update_post(post_id, status="failed", error_message=res.get("message", "Upload error"))
+            retry_kb = InlineKeyboardMarkup([[
+                InlineKeyboardButton("🔄 Retry Upload", callback_data=f"auto_appr:{post_id}"),
+                InlineKeyboardButton("❌ Discard", callback_data=f"auto_disc:{post_id}")
+            ]])
+            await query.edit_message_caption(
+                f"⚠️ **YouTube Upload Notice**:\n{res.get('message', 'Upload error')}",
+                reply_markup=retry_kb
+            )
+        return
+
+    elif data.startswith("auto_disc:"):
+        _, post_id_str = data.split(":")
+        post_id = int(post_id_str)
+        post = db.get_post(post_id)
+        db.update_post(post_id, status="discarded")
+        if post and post.get("rendered_video_path"):
+            try:
+                Path(post["rendered_video_path"]).unlink(missing_ok=True)
+            except Exception:
+                pass
+        await query.edit_message_caption("❌ **Post Discarded.** This video will not be published to YouTube.")
+        return
+
+    elif data.startswith("auto_edittitle:"):
+        _, post_id_str = data.split(":")
+        context.user_data["editing_title_post_id"] = int(post_id_str)
+        await query.message.reply_text(
+            "✏️ **Edit Title**: Please type and send your revised YouTube title in this chat now:",
+            parse_mode="Markdown"
+        )
+        return
+
+    elif data.startswith("auto_editdesc:"):
+        _, post_id_str = data.split(":")
+        context.user_data["editing_desc_post_id"] = int(post_id_str)
+        await query.message.reply_text(
+            "📝 **Edit Description**: Please type and send your revised description in this chat now:",
+            parse_mode="Markdown"
+        )
+        return
 
     if data.startswith("preset:"):
         _, job_id, preset_key = data.split(":")
@@ -482,8 +828,9 @@ async def run_chat_job(app: Application, status_msg, job_id: str, preset_key: st
         await status_msg.edit_text(f"❌ Transformation error: {str(e)[:300]}")
 
 async def post_init(application: Application):
-    """Initializes the background web server on bot startup."""
+    """Initializes the background web server and social watcher on bot startup."""
     await server.start_web_server()
+    asyncio.create_task(watcher.start_watcher_background_loop(application))
 
 async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Log the error and inform user if possible."""
@@ -499,7 +846,7 @@ async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> N
             pass
 
 def main():
-    """Starts the Telegram Bot and background Mini App server."""
+    """Starts the Telegram Bot, Social Media Watcher, and background Mini App server."""
     if not config.TELEGRAM_BOT_TOKEN:
         print("❌ Error: TELEGRAM_BOT_TOKEN is missing in .env!", flush=True)
         return
@@ -516,14 +863,18 @@ def main():
     )
 
     app.add_handler(CommandHandler(["start", "help"], start_command))
+    app.add_handler(CommandHandler("mode", mode_command))
+    app.add_handler(CommandHandler("watch", watch_command))
+    app.add_handler(CommandHandler("privacy", privacy_command))
     app.add_handler(CommandHandler("settings", settings_command))
     app.add_handler(CommandHandler("clean", clean_command))
+    app.add_handler(CommandHandler("logs", logs_command))
     app.add_handler(CallbackQueryHandler(on_callback))
     app.add_handler(MessageHandler(filters.VIDEO | filters.Document.VIDEO, handle_video_file))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
     app.add_error_handler(error_handler)
 
-    print(f"🚀 Shorts Studio Pro Bot & Mini App Server are running!", flush=True)
+    print(f"🚀 Shorts Studio Pro Bot, Social Watcher & Mini App Server are running!", flush=True)
     app.run_polling()
 
 if __name__ == "__main__":

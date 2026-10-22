@@ -27,9 +27,17 @@ Includes a native **Telegram Bot** and a full-featured **Telegram Mini App (Web 
 * **Studio-Grade Dynamic Audio Ducking**: Sidechain audio ducking dips background audio smoothly when narrator speaks and gently swells during pauses.
 * **YouTube Shorts Safe-Zone Captions**: Word-by-word karaoke bouncing subtitles placed in the vertical middle third (`MarginV: 780`) to avoid collision with YouTube mobile UI.
 
-### 📤 4. YouTube API Uploader
-* **Safe-by-Default Privacy**: Uploads as **Private** (or Unlisted) so you can review in YouTube Studio before going live.
-* **Quota Management**: Handles OAuth2 token refresh and warns about daily Google API limits.
+### 🤖 5. Multi-Platform Social Watcher & Cross-Poster
+* **Real-time Feed Ingestion**: Automatically monitors TikTok, Instagram, Twitter/X, and YouTube channels for new uploads.
+* **Smart Deduplication (SQLite)**: Tracks every processed video ID to guarantee that a post is never re-processed or uploaded twice.
+* **Dual Posting Modes**:
+  * 🛡️ **Mode A: Human-in-the-Loop Approval (Recommended)**: As soon as a clip is detected, it formats into 9:16, generates AI metadata, and sends the preview directly to your private Telegram chat with 1-tap `[Approve]`, `[Edit]`, and `[Discard]` buttons.
+  * ⚡ **Mode B: 100% Real-Time Auto-Pilot**: Autonomous. Directly renders and uploads to YouTube Shorts in real-time.
+* **Chat & Mini App Controls**:
+  * `/mode` — Toggle between Approval Mode and Auto-Pilot.
+  * `/watch add <platform> <@handle>` — Add accounts to monitor.
+  * `/watch check` — Manually trigger an immediate scan.
+  * `/privacy` — Set default YouTube privacy (`private`, `unlisted`, `public`).
 
 ---
 
@@ -38,20 +46,22 @@ Includes a native **Telegram Bot** and a full-featured **Telegram Mini App (Web 
 ```
 yt_shorts_telegram_bot/
 ├── config.py              # Centralized environment, presets, paths, and server settings
-├── bot.py                 # Telegram Bot controller & Mini App menu integration
-├── server.py              # aiohttp async web server for Mini App & 500MB chunked uploads
+├── bot.py                 # Telegram Bot controller, approval notifications, & commands
+├── server.py              # aiohttp async web server for Mini App & monitoring REST API
 ├── requirements.txt       # Project dependencies
 ├── pipeline/              # Modular pipeline package
-│   ├── ingest.py          # Multi-source scraper (YouTube CC, Archive, Wikimedia, TikTok)
-│   ├── script.py          # Gemini Vision keyframe extraction & scriptwriting
+│   ├── db.py              # SQLite storage for monitored accounts, post history, & settings
+│   ├── watcher.py         # Multi-platform background scanner & auto-dispatcher
+│   ├── ingest.py          # Multi-source scraper (TikTok, Instagram, Twitter, YouTube CC)
+│   ├── script.py          # Gemini Vision keyframe extraction & SEO scriptwriting
 │   ├── tts.py             # edge-tts neural voiceover with word boundary timestamps
 │   ├── captions.py        # ASS karaoke pop subtitle generator in YouTube safe zone
 │   ├── render.py          # Adaptive FFmpeg 9:16 render with dynamic ducking
 │   └── upload.py          # YouTube Data API OAuth uploader
 └── webapp/                # Telegram Mini App (Web App) frontend
-    ├── index.html         # Rich UI with dropzone, scrubber, and preset cards
+    ├── index.html         # Rich UI with dropzone, scrubber, and watcher management tab
     ├── style.css          # Glassmorphic dark-mode styling with micro-animations
-    └── app.js             # Telegram WebApp SDK, chunked uploads, and polling logic
+    └── app.js             # Telegram WebApp SDK, chunked uploads, & monitor API client
 ```
 
 ---

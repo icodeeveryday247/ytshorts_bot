@@ -163,32 +163,77 @@ def probe_source(url: str) -> SourceInfo:
         return SourceInfo(False, f"Could not inspect video stream ({e})")
 
 
-def download_clip(source_url: str, out_dir: Path, start: int = None, end: int = None) -> tuple[Path, dict]:
+import shutil
+import subprocess
+
+class YtDlpLogger:
+    """Streams yt-dlp log and progress events to standard logging and real-time job logs."""
+    def __init__(self, log_fn=None):
+        self.log_fn = log_fn
+
+    def debug(self, msg: str):
+        if "[download]" in msg and "%" in msg:
+            if self.log_fn:
+                self.log_fn(msg.strip())
+        logger.debug(f"[yt-dlp] {msg}")
+
+    def info(self, msg: str):
+        logger.info(f"[yt-dlp] {msg}")
+        if self.log_fn and not ("[download]" in msg and "%" in msg):
+            self.log_fn(msg.strip())
+
+    def warning(self, msg: str):
+        logger.warning(f"[yt-dlp] {msg}")
+        if self.log_fn:
+            self.log_fn(f"⚠️ {msg.strip()}")
+
+    def error(self, msg: str):
+        logger.error(f"[yt-dlp] {msg}")
+        if self.log_fn:
+            self.log_fn(f"❌ {msg.strip()}")
+
+def download_clip(source_url: str, out_dir: Path, start: int = None, end: int = None, log_fn=None) -> tuple[Path, dict]:
     """
-    Downloads clean video stream with optional timestamp slicing directly into the job directory.
+    Downloads clean video stream with robust format fallbacks and fast, reliable FFmpeg slicing.
     Returns (video_path, metadata_dict).
     """
+    from pipeline import render
+
     out_dir.mkdir(parents=True, exist_ok=True)
     canonical_url = resolve_url(source_url)
     
-    opts = {
-        "outtmpl": str(out_dir / "source.%(ext)s"),
-        "format": "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best",
-        "merge_output_format": "mp4",
-        "quiet": True,
-        "noplaylist": True,
-        "socket_timeout": 30,
-        "retries": 5,
-        "fragment_retries": 5,
-        "http_headers": UA
-    }
+    msg = f"Connecting to video source: {canonical_url[:65]}..."
+    logger.info(msg)
+    if log_fn:
+        log_fn(msg)
 
-    if start is not None and end is not None:
-        opts["download_ranges"] = download_range_func(None, [(start, end)])
-        opts["force_keyframes_at_cuts"] = True
+    # Temporary raw output template before slicing
+    raw_template = str(out_dir / "raw_source.%(ext)s")
+
+    opts = {
+        "outtmpl": raw_template,
+        "format": "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
+        "merge_output_format": "mp4",
+        "quiet": False,
+        "no_warnings": False,
+        "noplaylist": True,
+        "socket_timeout": 25,
+        "retries": 3,
+        "fragment_retries": 3,
+        "http_headers": UA,
+        "logger": YtDlpLogger(log_fn),
+        # Bypass YouTube bot-checks on cloud hosts like Render
+        "extractor_args": {
+            "youtube": {
+                "player_client": ["android", "ios", "web"]
+            }
+        }
+    }
 
     meta_dict = {}
     with yt_dlp.YoutubeDL(opts) as ydl:
+        if log_fn:
+            log_fn("Extracting stream metadata and downloading formats...")
         info = ydl.extract_info(canonical_url, download=True)
         if info:
             meta_dict = {
@@ -200,8 +245,76 @@ def download_clip(source_url: str, out_dir: Path, start: int = None, end: int = 
                 "tags": info.get("tags") or []
             }
 
-    for p in out_dir.glob("source.*"):
+    # Locate downloaded raw file
+    raw_file = None
+    for p in out_dir.glob("raw_source.*"):
         if p.suffix.lower() in [".mp4", ".mkv", ".mov", ".webm"]:
-            return p, meta_dict
-            
-    raise FileNotFoundError("Video file was not created by yt-dlp")
+            raw_file = p
+            break
+
+    if not raw_file or not raw_file.exists():
+        # Fallback check if it was named source directly
+        for p in out_dir.glob("source.*"):
+            if p.suffix.lower() in [".mp4", ".mkv", ".mov", ".webm"]:
+                raw_file = p
+                break
+
+    if not raw_file or not raw_file.exists():
+        raise FileNotFoundError(f"Video stream could not be downloaded from {canonical_url}")
+
+    file_size_mb = raw_file.stat().st_size / (1024 * 1024)
+    size_msg = f"Download complete ({file_size_mb:.1f} MB)"
+    logger.info(size_msg)
+    if log_fn:
+        log_fn(size_msg)
+
+    # Apply fast, reliable FFmpeg slicing if start and end are requested
+    if start is not None and end is not None:
+        target_clip = out_dir / "source.mp4"
+        slice_msg = f"Slicing clip from {start}s to {end}s using FFmpeg..."
+        logger.info(slice_msg)
+        if log_fn:
+            log_fn(slice_msg)
+
+        ffmpeg_bin = render.get_ffmpeg_bin()
+        duration = max(1, end - start)
+        
+        # 1. Fast stream copy slice
+        cmd_copy = [
+            ffmpeg_bin, "-y",
+            "-ss", str(start),
+            "-i", str(raw_file),
+            "-t", str(duration),
+            "-c", "copy",
+            str(target_clip)
+        ]
+        res = subprocess.run(cmd_copy, capture_output=True, text=True, timeout=35)
+        
+        # 2. Fast transcode fallback if stream copy failed or produced empty file
+        if not target_clip.exists() or target_clip.stat().st_size < 1000:
+            logger.warning("Stream copy failed; falling back to ultrafast transcode slice.")
+            cmd_transcode = [
+                ffmpeg_bin, "-y",
+                "-ss", str(start),
+                "-i", str(raw_file),
+                "-t", str(duration),
+                "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac",
+                str(target_clip)
+            ]
+            subprocess.run(cmd_transcode, capture_output=True, text=True, timeout=60)
+
+        # Cleanup raw unsliced file
+        try:
+            if raw_file != target_clip and raw_file.exists():
+                raw_file.unlink()
+        except Exception:
+            pass
+
+        return target_clip, meta_dict
+
+    else:
+        # No slice requested: rename raw_file to source.mp4
+        target_clip = out_dir / f"source{raw_file.suffix}"
+        if raw_file != target_clip:
+            shutil.move(str(raw_file), str(target_clip))
+        return target_clip, meta_dict

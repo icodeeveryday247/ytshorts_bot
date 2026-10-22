@@ -11,9 +11,36 @@ from pipeline import ingest, script, tts, captions, render, upload
 
 logger = logging.getLogger(__name__)
 
-# In-memory tracking of active jobs
+# Suppress high-frequency HTTP polling from spamming Render log console
+logging.getLogger("aiohttp.access").setLevel(logging.WARNING)
+logging.getLogger("httpx").setLevel(logging.WARNING)
+
+# In-memory tracking of active jobs & global system log ring buffer
 JOBS = {}
+SYSTEM_LOGS = []
 RENDER_SEMAPHORE = asyncio.Semaphore(1)  # Concurrency limit for CPU-intensive FFmpeg renders only
+
+def log_event(job_id: str, message: str, level: str = "INFO"):
+    """Appends event to in-memory system log and job log, and emits to stdout for Render."""
+    timestamp = time.strftime("%H:%M:%S")
+    formatted = f"[{timestamp}] [{level}] [{job_id}] {message}"
+    SYSTEM_LOGS.append(formatted)
+    if len(SYSTEM_LOGS) > 300:
+        SYSTEM_LOGS.pop(0)
+
+    job = JOBS.get(job_id)
+    if job:
+        job.setdefault("logs", [])
+        job["logs"].append(f"[{timestamp}] {message}")
+        if len(job["logs"]) > 80:
+            job["logs"].pop(0)
+
+    if level == "ERROR":
+        logger.error(formatted)
+    elif level == "WARNING":
+        logger.warning(formatted)
+    else:
+        logger.info(formatted)
 
 async def handle_health(request: web.Request) -> web.Response:
     """Lightweight keep-alive & health check endpoint for UptimeRobot/cron-job."""
@@ -122,17 +149,30 @@ async def execute_pipeline(job_id: str, preset_key: str, start: int, end: int, n
         # Step 1: Ingestion (if URL)
         if job.get("source_type") == "url":
             job["step"] = "downloading"
-            clip_path, meta_dict = await asyncio.to_thread(ingest.download_clip, job["url"], job_dir, start=start, end=end)
+            source_url = job["url"]
+            log_event(job_id, f"Initiating ingestion for URL: {source_url[:65]}")
+            clip_path, meta_dict = await asyncio.to_thread(
+                ingest.download_clip,
+                source_url,
+                job_dir,
+                start=start,
+                end=end,
+                log_fn=lambda m: log_event(job_id, m)
+            )
             job["video_path"] = clip_path
             job["title"] = meta_dict.get("title") or clip_path.stem
+            log_event(job_id, f"Ingested media '{job['title']}' ({clip_path.stat().st_size / (1024*1024):.1f} MB)")
         else:
             clip_path = job["video_path"]
             meta_dict = {"title": job.get("title", "")}
+            log_event(job_id, f"Processing direct upload: {clip_path.name}")
 
         # Calculate duration
+        log_event(job_id, "Probing video stream properties (resolution, fps, audio)...")
         dur_info = await asyncio.to_thread(render.probe_video_stream, clip_path)
         max_limit = config.MAX_LONG_DURATION if video_format == "long" else config.MAX_SHORT_DURATION
         effective_dur = min(max(dur_info["duration"], 10.0), max_limit)
+        log_event(job_id, f"Stream probed: duration={effective_dur:.1f}s, format={dur_info.get('width')}x{dur_info.get('height')}, has_audio={dur_info.get('has_audio')}")
 
         # Step 2: AI Script generation with Multimodal Vision & Movie Identification
         job["step"] = "script"
@@ -140,7 +180,7 @@ async def execute_pipeline(job_id: str, preset_key: str, start: int, end: int, n
         preset = config.PRESETS.get(preset_key, config.PRESETS["recap"])
 
         if preset_key != "quick_transform":
-            # For long videos, generate a scene intro/overview script
+            log_event(job_id, f"Gemini Vision analyzing keyframes ({preset['title']})...")
             script_seconds = min(effective_dur, 55.0) if video_format == "long" else effective_dur
             script_data = await asyncio.to_thread(
                 script.generate_script,
@@ -166,6 +206,7 @@ async def execute_pipeline(job_id: str, preset_key: str, start: int, end: int, n
             job["narration"] = script_data["narration"]
             job["description"] = script_data["description"]
             job["hashtags"] = script_data["hashtags"]
+            log_event(job_id, f"Script generated: Title='{job['title'][:45]}...', Narration length={len(job['narration'])} chars")
         else:
             final_movie = custom_movie_title or job.get("title", "Transformed Video")
             final_music = custom_music_track or "Original Audio"
@@ -181,6 +222,7 @@ async def execute_pipeline(job_id: str, preset_key: str, start: int, end: int, n
             job["narration"] = ""
             job["description"] = script.format_viral_description(final_movie, final_music, default_tags, content_type=job["content_type"])
             job["hashtags"] = default_tags
+            log_event(job_id, f"Quick Polish mode active: Title='{job['title']}'")
 
         # Step 3: Neural Voiceover & ASS Karaoke Captions (Audio Mode Aware)
         voice_file = None
@@ -188,16 +230,15 @@ async def execute_pipeline(job_id: str, preset_key: str, start: int, end: int, n
         voice_delay_sec = 0.0
 
         if audio_mode == "original_only" or preset_key == "quick_transform":
-            # 100% Original Audio: No AI voiceover, clean watermark on screen, no subtitles covering actors
             job["step"] = "tts_skipped"
             voice_file = None
             ass_path = job_dir / "watermark.ass"
             captions.write_karaoke_ass([], ass_path, watermark=watermark or config.DEFAULT_WATERMARK)
             ass_file = "watermark.ass"
             voice_delay_sec = 0.0
+            log_event(job_id, "Original audio mode: skipping AI voiceover.")
 
         elif audio_mode == "outro_hook":
-            # Outro Hook: Original audio plays 100% untouched. At video end, our hook voice & captions kick in!
             job["step"] = "tts"
             voice = preset.get("voice", config.DEFAULT_VOICE)
             voice_path = job_dir / "voice.mp3"
@@ -212,33 +253,36 @@ async def execute_pipeline(job_id: str, preset_key: str, start: int, end: int, n
             else:
                 outro_text = "Follow, like and comment for more daily videos!"
 
+            log_event(job_id, f"Synthesizing outro hook voiceover with {voice}...")
             words = await tts.synthesize_voiceover(outro_text, voice, voice_path)
             voice_info = await asyncio.to_thread(render.probe_video_stream, voice_path)
             voice_dur = voice_info.get("duration", 3.2)
             voice_delay_sec = max(0.0, effective_dur - voice_dur - 0.3)
 
-            # Karaoke subtitles are offset so they only appear when outro hook speaks
             captions.write_karaoke_ass(words, ass_path, watermark=watermark or config.DEFAULT_WATERMARK, time_offset=voice_delay_sec)
             voice_file = "voice.mp3"
             ass_file = "cap.ass"
+            log_event(job_id, f"Outro voiceover synthesized: duration={voice_dur:.1f}s, offset={voice_delay_sec:.1f}s")
 
         else:
-            # "full_ai" or "mute_original": Full narration across the entire clip
             job["step"] = "tts"
             voice = preset.get("voice", config.DEFAULT_VOICE)
             voice_path = job_dir / "voice.mp3"
             ass_path = job_dir / "cap.ass"
 
             narration_text = (script_data.get("narration") if script_data else "") or "Enjoy this incredible scene."
+            log_event(job_id, f"Synthesizing full voiceover with {voice}...")
             words = await tts.synthesize_voiceover(narration_text, voice, voice_path)
             captions.write_karaoke_ass(words, ass_path, watermark=watermark or config.DEFAULT_WATERMARK, time_offset=0.0)
             voice_file = "voice.mp3"
             ass_file = "cap.ass"
             voice_delay_sec = 0.0
+            log_event(job_id, "Full voiceover synthesized & subtitles generated.")
 
         # Step 4: High-Speed FFmpeg Render (CPU Concurrency Controlled)
         job["step"] = "render"
         out_filename = "short.mp4" if video_format == "short" else "video.mp4"
+        log_event(job_id, f"Starting FFmpeg render ({video_format}, grade: {color_grade}, audio: {audio_mode})...")
         async with RENDER_SEMAPHORE:
             out_path = await asyncio.to_thread(
                 render.render_short,
@@ -261,7 +305,7 @@ async def execute_pipeline(job_id: str, preset_key: str, start: int, end: int, n
         job["step"] = "complete"
         job["output_video"] = out_path
         job["video_url"] = f"/api/video/{job_id}"
-        logger.info(f"Pipeline finished successfully for job {job_id} ({video_format})")
+        log_event(job_id, f"Render finished successfully! Output size: {out_path.stat().st_size / (1024*1024):.1f} MB")
 
         # Deliver directly to user in Telegram if user ID is known
         if telegram_user_id and config.TELEGRAM_BOT_TOKEN:
@@ -282,11 +326,12 @@ async def execute_pipeline(job_id: str, preset_key: str, start: int, end: int, n
                         caption=cap[:1024],
                         supports_streaming=True
                     )
-                logger.info(f"Sent finished video directly to Telegram user {telegram_user_id}")
+                log_event(job_id, f"Video delivered directly to Telegram user {telegram_user_id}")
             except Exception as e:
-                logger.warning(f"Could not deliver video to Telegram user {telegram_user_id}: {e}")
+                log_event(job_id, f"Notice: Could not deliver video to Telegram user {telegram_user_id}: {e}", level="WARNING")
 
     except Exception as e:
+        log_event(job_id, f"Pipeline Error: {e}", level="ERROR")
         logger.exception(f"Job {job_id} pipeline execution failed: {e}")
         job["status"] = "error"
         job["error"] = str(e)
@@ -335,17 +380,20 @@ async def handle_process(request: web.Request) -> web.Response:
     return web.json_response({"status": "processing", "job_id": job_id})
 
 async def handle_status(request: web.Request) -> web.Response:
-    """Returns real-time progress for polling."""
+    """Returns real-time progress and logs for polling."""
     job_id = request.match_info["job_id"]
     job = JOBS.get(job_id)
     if not job:
         return web.json_response({"status": "not_found"}, status=404)
 
+    logs = job.get("logs", [])
     return web.json_response({
         "job_id": job_id,
         "status": job.get("status"),
         "step": job.get("step"),
         "error": job.get("error"),
+        "logs": logs,
+        "last_log": logs[-1] if logs else "",
         "video_url": job.get("video_url"),
         "title": job.get("title"),
         "movie_title": job.get("movie_title", ""),
@@ -355,6 +403,21 @@ async def handle_status(request: web.Request) -> web.Response:
         "narration": job.get("narration"),
         "description": job.get("description"),
         "hashtags": job.get("hashtags", [])
+    })
+
+async def handle_logs(request: web.Request) -> web.Response:
+    """Returns global system logs or job-specific logs."""
+    job_id = request.match_info.get("job_id") or request.query.get("job_id")
+    if job_id and job_id in JOBS:
+        return web.json_response({
+            "job_id": job_id,
+            "status": JOBS[job_id].get("status"),
+            "step": JOBS[job_id].get("step"),
+            "logs": JOBS[job_id].get("logs", [])
+        })
+    return web.json_response({
+        "total_events": len(SYSTEM_LOGS),
+        "logs": SYSTEM_LOGS[-100:]
     })
 
 async def handle_video(request: web.Request) -> web.FileResponse:
@@ -388,6 +451,97 @@ async def handle_youtube_upload(request: web.Request) -> web.Response:
     )
     return web.json_response(res)
 
+# ==================== Social Monitor & Approval Endpoints ====================
+
+async def handle_monitor_settings_get(request: web.Request) -> web.Response:
+    from pipeline import db
+    return web.json_response(db.get_all_settings())
+
+async def handle_monitor_settings_post(request: web.Request) -> web.Response:
+    from pipeline import db
+    data = await request.json()
+    for k, v in data.items():
+        db.set_setting(k, str(v))
+    return web.json_response({"status": "ok", "settings": db.get_all_settings()})
+
+async def handle_monitor_sources_get(request: web.Request) -> web.Response:
+    from pipeline import db
+    return web.json_response(db.list_sources())
+
+async def handle_monitor_sources_post(request: web.Request) -> web.Response:
+    from pipeline import db
+    data = await request.json()
+    platform = data.get("platform", "auto")
+    target = data.get("handle_or_url", "").strip()
+    name = data.get("name")
+    preset = data.get("preset", "quick_transform")
+    mode_override = data.get("mode_override")
+    if not target:
+        return web.json_response({"error": "handle_or_url is required"}, status=400)
+    sid = db.add_source(platform, target, name=name, preset=preset, mode_override=mode_override)
+    return web.json_response({"status": "ok", "source": db.get_source(sid)})
+
+async def handle_monitor_source_delete(request: web.Request) -> web.Response:
+    from pipeline import db
+    sid = int(request.match_info["id"])
+    ok = db.delete_source(sid)
+    return web.json_response({"status": "ok" if ok else "error"})
+
+async def handle_monitor_source_toggle(request: web.Request) -> web.Response:
+    from pipeline import db
+    sid = int(request.match_info["id"])
+    db.toggle_source(sid)
+    return web.json_response({"status": "ok", "source": db.get_source(sid)})
+
+async def handle_monitor_check_now(request: web.Request) -> web.Response:
+    from pipeline import watcher
+    res = await watcher.check_all_monitored_sources()
+    return web.json_response({"status": "ok", "result": res})
+
+async def handle_monitor_pending(request: web.Request) -> web.Response:
+    from pipeline import db
+    return web.json_response(db.get_pending_posts())
+
+async def handle_monitor_posts(request: web.Request) -> web.Response:
+    from pipeline import db
+    limit = int(request.query.get("limit", 30))
+    return web.json_response(db.get_recent_posts(limit=limit))
+
+async def handle_monitor_approve(request: web.Request) -> web.Response:
+    from pipeline import db, upload
+    post_id = int(request.match_info["id"])
+    post = db.get_post(post_id)
+    if not post:
+        return web.json_response({"error": "Post not found"}, status=404)
+    video_path_str = post.get("rendered_video_path")
+    if not video_path_str or not Path(video_path_str).exists():
+        return web.json_response({"error": "Rendered video file missing or expired"}, status=400)
+    
+    res = await asyncio.to_thread(
+        upload.upload_short,
+        video_path=Path(video_path_str),
+        title=post["seo_title"],
+        description=post["seo_desc"],
+        tags=post.get("seo_tags") or ["Shorts", "Viral"]
+    )
+    if res.get("status") == "success":
+        db.update_post(post_id, status="posted", youtube_video_id=res.get("video_id"), youtube_url=res.get("video_url"))
+    return web.json_response(res)
+
+async def handle_monitor_discard(request: web.Request) -> web.Response:
+    from pipeline import db
+    post_id = int(request.match_info["id"])
+    post = db.get_post(post_id)
+    if not post:
+        return web.json_response({"error": "Post not found"}, status=404)
+    db.update_post(post_id, status="discarded")
+    if post.get("rendered_video_path"):
+        try:
+            Path(post["rendered_video_path"]).unlink(missing_ok=True)
+        except Exception:
+            pass
+    return web.json_response({"status": "ok"})
+
 async def cleanup_old_jobs():
     """Background task to remove temp work directories older than TTL."""
     while True:
@@ -417,8 +571,24 @@ def create_app() -> web.Application:
     app.router.add_post("/api/process_link", handle_process_link)
     app.router.add_post("/api/process", handle_process)
     app.router.add_get("/api/status/{job_id}", handle_status)
+    app.router.add_get("/api/logs", handle_logs)
+    app.router.add_get("/api/logs/{job_id}", handle_logs)
     app.router.add_get("/api/video/{job_id}", handle_video)
     app.router.add_post("/api/youtube_upload/{job_id}", handle_youtube_upload)
+    
+    # Monitor & Approval Queue API
+    app.router.add_get("/api/monitor/settings", handle_monitor_settings_get)
+    app.router.add_post("/api/monitor/settings", handle_monitor_settings_post)
+    app.router.add_get("/api/monitor/sources", handle_monitor_sources_get)
+    app.router.add_post("/api/monitor/sources", handle_monitor_sources_post)
+    app.router.add_delete("/api/monitor/sources/{id}", handle_monitor_source_delete)
+    app.router.add_post("/api/monitor/sources/{id}/toggle", handle_monitor_source_toggle)
+    app.router.add_post("/api/monitor/check_now", handle_monitor_check_now)
+    app.router.add_get("/api/monitor/pending", handle_monitor_pending)
+    app.router.add_get("/api/monitor/posts", handle_monitor_posts)
+    app.router.add_post("/api/monitor/approve/{id}", handle_monitor_approve)
+    app.router.add_post("/api/monitor/discard/{id}", handle_monitor_discard)
+
     app.router.add_static("/", config.WEBAPP_DIR)
     return app
 

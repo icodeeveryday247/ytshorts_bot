@@ -112,8 +112,197 @@ function switchSourceTab(mode) {
   currentSourceMode = mode;
   document.getElementById('tab-upload').classList.toggle('active', mode === 'upload');
   document.getElementById('tab-link').classList.toggle('active', mode === 'link');
+  const tabMon = document.getElementById('tab-monitor');
+  if (tabMon) tabMon.classList.toggle('active', mode === 'monitor');
+
   document.getElementById('panel-upload').classList.toggle('active', mode === 'upload');
   document.getElementById('panel-link').classList.toggle('active', mode === 'link');
+  const panelMon = document.getElementById('panel-monitor');
+  if (panelMon) {
+    panelMon.classList.toggle('active', mode === 'monitor');
+    if (mode === 'monitor') {
+      loadMonitorData();
+    }
+  }
+}
+
+async function loadMonitorData() {
+  try {
+    const sRes = await apiFetch('/api/monitor/settings');
+    if (sRes.ok) {
+      const settings = await sRes.json();
+      const mode = settings.global_mode || 'approval';
+      selectMonitorMode(mode, false);
+      const privSelect = document.getElementById('monitor-privacy-select');
+      if (privSelect) privSelect.value = settings.youtube_privacy || 'private';
+    }
+
+    const srcRes = await apiFetch('/api/monitor/sources');
+    if (srcRes.ok) {
+      const sources = await srcRes.json();
+      renderMonitorSources(sources);
+    }
+
+    const pRes = await apiFetch('/api/monitor/pending');
+    if (pRes.ok) {
+      const pending = await pRes.json();
+      renderPendingQueue(pending);
+    }
+  } catch (err) {
+    console.error('Error loading monitor data:', err);
+  }
+}
+
+function selectMonitorMode(mode, save = true) {
+  const isAppr = mode === 'approval';
+  const optAppr = document.getElementById('opt-mode-approval');
+  const optAuto = document.getElementById('opt-mode-autopilot');
+  const tag = document.getElementById('active-mode-tag');
+
+  if (optAppr && optAuto) {
+    optAppr.style.border = isAppr ? '2px solid var(--accent-primary)' : '1px solid var(--border-subtle)';
+    optAppr.style.background = isAppr ? 'rgba(99,102,241,0.12)' : 'var(--bg-card)';
+
+    optAuto.style.border = !isAppr ? '2px solid var(--accent-cyan)' : '1px solid var(--border-subtle)';
+    optAuto.style.background = !isAppr ? 'rgba(6,182,212,0.12)' : 'var(--bg-card)';
+  }
+
+  if (tag) {
+    tag.textContent = isAppr ? 'Mode A: Approval' : 'Mode B: Auto-Pilot';
+    tag.style.color = isAppr ? '#818cf8' : '#22d3ee';
+    tag.style.background = isAppr ? 'rgba(99,102,241,0.2)' : 'rgba(6,182,212,0.2)';
+  }
+
+  if (save) {
+    apiFetch('/api/monitor/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ global_mode: mode })
+    });
+  }
+}
+
+async function updateMonitorPrivacy(priv) {
+  await apiFetch('/api/monitor/settings', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ youtube_privacy: priv })
+  });
+}
+
+async function submitAddSource() {
+  const plat = document.getElementById('mon-platform').value;
+  const handle = document.getElementById('mon-handle').value.trim();
+  if (!handle) {
+    alert('Please enter a username or profile URL.');
+    return;
+  }
+  const res = await apiFetch('/api/monitor/sources', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ platform: plat, handle_or_url: handle })
+  });
+  if (res.ok) {
+    document.getElementById('mon-handle').value = '';
+    loadMonitorData();
+  } else {
+    alert('Failed to add source');
+  }
+}
+
+function renderMonitorSources(sources) {
+  const el = document.getElementById('mon-sources-list');
+  const countEl = document.getElementById('mon-sources-count');
+  if (countEl) countEl.textContent = sources.length;
+  if (!sources.length) {
+    el.innerHTML = '<p style="font-size: 0.85rem; color: var(--text-dim); text-align: center; padding: 16px 0;">No accounts monitored yet. Add one above!</p>';
+    return;
+  }
+  el.innerHTML = sources.map(s => `
+    <div style="display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; background: rgba(255,255,255,0.03); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); margin-bottom: 8px;">
+      <div>
+        <div style="font-weight: 600; font-size: 0.88rem; color: #fff;">${s.name} <span style="font-size: 0.72rem; padding: 2px 6px; border-radius: 4px; background: rgba(99,102,241,0.2); color: var(--accent-cyan); text-transform: uppercase;">${s.platform}</span></div>
+        <div style="font-size: 0.74rem; color: var(--text-dim); margin-top: 2px;">${s.target_url}</div>
+      </div>
+      <div style="display: flex; gap: 6px;">
+        <button class="btn-secondary" style="padding: 4px 8px; font-size: 0.72rem;" onclick="toggleSource(${s.id})">${s.enabled ? 'Pause' : 'Resume'}</button>
+        <button class="btn-secondary" style="padding: 4px 8px; font-size: 0.72rem; color: var(--accent-red);" onclick="deleteSource(${s.id})">Delete</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+async function toggleSource(id) {
+  await apiFetch(`/api/monitor/sources/${id}/toggle`, { method: 'POST' });
+  loadMonitorData();
+}
+
+async function deleteSource(id) {
+  if (confirm('Delete this monitored source?')) {
+    await apiFetch(`/api/monitor/sources/${id}`, { method: 'DELETE' });
+    loadMonitorData();
+  }
+}
+
+async function triggerScanNow() {
+  const btn = event.target;
+  btn.textContent = '⏳ Scanning...';
+  try {
+    const res = await apiFetch('/api/monitor/check_now', { method: 'POST' });
+    const data = await res.json();
+    alert(`Scan completed! Checked ${data.result?.sources_checked || 0} sources. Found ${data.result?.new_posts || 0} new posts.`);
+    loadMonitorData();
+  } finally {
+    btn.textContent = '🔄 Scan Now';
+  }
+}
+
+function renderPendingQueue(posts) {
+  const el = document.getElementById('pending-queue-list');
+  const countBadge = document.getElementById('pending-count-badge');
+  if (countBadge) countBadge.textContent = `${posts.length} Ready`;
+  if (!posts.length) {
+    el.innerHTML = '<p style="font-size: 0.85rem; color: var(--text-dim); text-align: center; padding: 16px 0;">No posts currently awaiting approval.</p>';
+    return;
+  }
+  el.innerHTML = posts.map(p => `
+    <div style="padding: 12px; background: rgba(255,255,255,0.03); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); margin-bottom: 12px;">
+      <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 6px;">
+        <span style="font-size: 0.72rem; padding: 2px 6px; border-radius: 4px; background: rgba(245,158,11,0.2); color: var(--accent-gold); text-transform: uppercase;">Awaiting Approval</span>
+        <span style="font-size: 0.72rem; color: var(--text-dim);">${p.platform}</span>
+      </div>
+      <div style="font-weight: 700; font-size: 0.92rem; color: #fff; margin-bottom: 4px;">${p.seo_title || p.title}</div>
+      <div style="font-size: 0.76rem; color: var(--text-muted); margin-bottom: 10px;">${(p.seo_desc || '').slice(0, 160)}...</div>
+      <div style="display: flex; gap: 8px;">
+        <button class="btn-primary" style="flex: 2; padding: 6px 12px; font-size: 0.8rem;" onclick="approvePendingPost(${p.id})">🚀 Approve & Publish</button>
+        <button class="btn-secondary" style="flex: 1; padding: 6px 12px; font-size: 0.8rem; color: var(--accent-red);" onclick="discardPendingPost(${p.id})">Discard</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+async function approvePendingPost(id) {
+  const btn = event.target;
+  btn.textContent = 'Publishing...';
+  try {
+    const res = await apiFetch(`/api/monitor/approve/${id}`, { method: 'POST' });
+    const data = await res.json();
+    if (data.status === 'success') {
+      alert(`🎉 Published successfully to YouTube!\n${data.video_url}`);
+      loadMonitorData();
+    } else {
+      alert(`Upload notice: ${data.message || 'Error uploading'}`);
+    }
+  } catch (err) {
+    alert(`Error: ${err}`);
+  }
+}
+
+async function discardPendingPost(id) {
+  if (confirm('Discard this post?')) {
+    await apiFetch(`/api/monitor/discard/${id}`, { method: 'POST' });
+    loadMonitorData();
+  }
 }
 
 function handleSelectedVideo(file) {
@@ -582,15 +771,29 @@ async function pollJobStatus(jobId) {
       if (!res.ok) return;
       const data = await res.json();
 
+      // Render live logs in the modal terminal box
+      if (data.logs && data.logs.length) {
+        const logBox = document.getElementById('process-live-logs');
+        const container = document.getElementById('process-log-container');
+        if (logBox) {
+          logBox.innerHTML = data.logs.slice(-12).map(l => {
+            const isErr = l.includes('[ERROR]') || l.includes('Error') || l.includes('❌');
+            const color = isErr ? '#f87171' : '#a5b4fc';
+            return `<div style="color:${color}; margin-bottom: 2px;">> ${l}</div>`;
+          }).join('');
+          if (container) container.scrollTop = container.scrollHeight;
+        }
+      }
+
       if (data.step === 'downloading') {
         title.textContent = 'Downloading Source Stream';
-        status.textContent = 'Fetching and slicing video stream...';
+        status.textContent = data.last_log || 'Fetching and slicing video stream...';
         fill.style.width = '30%';
         pct.textContent = '30%';
         document.getElementById('step-upload').classList.add('active');
       } else if (data.step === 'script') {
         title.textContent = 'Gemini Multimodal Analysis';
-        status.textContent = 'Identifying movie/actors & crafting viral script...';
+        status.textContent = data.last_log || 'Identifying movie/actors & crafting viral script...';
         fill.style.width = '60%';
         pct.textContent = '60%';
         document.getElementById('step-upload').classList.add('done');
@@ -598,14 +801,14 @@ async function pollJobStatus(jobId) {
         document.getElementById('step-tts').classList.add('active');
       } else if (data.step === 'tts') {
         title.textContent = 'Neural Voiceover Synthesis';
-        status.textContent = 'Generating voice with outro engagement hook...';
+        status.textContent = data.last_log || 'Generating voice with outro engagement hook...';
         fill.style.width = '78%';
         pct.textContent = '78%';
         document.getElementById('step-tts').classList.add('done');
         document.getElementById('step-render').classList.add('active');
       } else if (data.step === 'render') {
         title.textContent = currentVideoFormat === 'long' ? 'FFmpeg 16:9 Landscape Cinema Render' : 'FFmpeg 9:16 Adaptive Render';
-        status.textContent = currentVideoFormat === 'long' ? 'Preserving original audio & applying cinema grading...' : 'Dynamic audio ducking & burning safe-zone captions...';
+        status.textContent = data.last_log || (currentVideoFormat === 'long' ? 'Preserving original audio & applying cinema grading...' : 'Dynamic audio ducking & burning safe-zone captions...');
         fill.style.width = '90%';
         pct.textContent = '90%';
       } else if (data.status === 'success') {
@@ -627,7 +830,7 @@ async function pollJobStatus(jobId) {
     } catch (e) {
       console.error('Polling error', e);
     }
-  }, 1000);
+  }, 1800);
 }
 
 async function displayResult(data) {
