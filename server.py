@@ -281,8 +281,19 @@ async def execute_pipeline(job_id: str, preset_key: str, start: int, end: int, n
 
         # Step 4: High-Speed FFmpeg Render (CPU Concurrency Controlled)
         job["step"] = "render"
+        job["render_pct"] = 0
         out_filename = "short.mp4" if video_format == "short" else "video.mp4"
         log_event(job_id, f"Starting FFmpeg render ({video_format}, grade: {color_grade}, audio: {audio_mode})...")
+
+        def on_render_progress(pct: int, cur: float, tot: float, fps: float):
+            job["render_pct"] = pct
+            now = time.time()
+            last_t = job.get("_last_render_log", 0)
+            if now - last_t >= 1.5 or pct >= 100:
+                job["_last_render_log"] = now
+                fps_info = f" • {fps:.0f} fps" if fps > 0 else ""
+                log_event(job_id, f"FFmpeg render: {cur:.1f}s / {tot:.1f}s ({pct}%){fps_info}")
+
         async with RENDER_SEMAPHORE:
             out_path = await asyncio.to_thread(
                 render.render_short,
@@ -298,9 +309,11 @@ async def execute_pipeline(job_id: str, preset_key: str, start: int, end: int, n
                 framing=framing,
                 audio_mode=audio_mode,
                 voice_delay_sec=voice_delay_sec,
-                watermark_style=watermark_style
+                watermark_style=watermark_style,
+                progress_fn=on_render_progress
             )
 
+        job["render_pct"] = 100
         job["status"] = "success"
         job["step"] = "complete"
         job["output_video"] = out_path
@@ -391,6 +404,7 @@ async def handle_status(request: web.Request) -> web.Response:
         "job_id": job_id,
         "status": job.get("status"),
         "step": job.get("step"),
+        "render_pct": job.get("render_pct", 0),
         "error": job.get("error"),
         "logs": logs,
         "last_log": logs[-1] if logs else "",

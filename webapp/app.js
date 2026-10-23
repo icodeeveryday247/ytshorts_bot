@@ -808,9 +808,14 @@ async function pollJobStatus(jobId) {
         document.getElementById('step-render').classList.add('active');
       } else if (data.step === 'render') {
         title.textContent = currentVideoFormat === 'long' ? 'FFmpeg 16:9 Landscape Cinema Render' : 'FFmpeg 9:16 Adaptive Render';
+        const rPct = typeof data.render_pct === 'number' ? data.render_pct : 0;
+        // Dynamically scale render progress between 80% and 99%
+        const currentProgress = Math.min(99, Math.max(80, 80 + Math.round(rPct * 0.19)));
+        fill.style.width = `${currentProgress}%`;
+        pct.textContent = `${currentProgress}%`;
         status.textContent = data.last_log || (currentVideoFormat === 'long' ? 'Preserving original audio & applying cinema grading...' : 'Dynamic audio ducking & burning safe-zone captions...');
-        fill.style.width = '90%';
-        pct.textContent = '90%';
+        document.getElementById('step-tts').classList.add('done');
+        document.getElementById('step-render').classList.add('active');
       } else if (data.status === 'success') {
         clearInterval(interval);
         fill.style.width = '100%';
