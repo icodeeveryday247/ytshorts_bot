@@ -320,6 +320,13 @@ async def execute_pipeline(job_id: str, preset_key: str, start: int, end: int, n
         job["video_url"] = f"/api/video/{job_id}"
         log_event(job_id, f"Render finished successfully! Output size: {out_path.stat().st_size / (1024*1024):.1f} MB")
 
+        # Archive video note into Obsidian Content Vault
+        try:
+            from pipeline import obsidian_sync
+            obsidian_sync.save_short_to_obsidian(job, status="published")
+        except Exception as obs_err:
+            logger.debug(f"Obsidian sync notice: {obs_err}")
+
         # Deliver directly to user in Telegram if user ID is known
         if telegram_user_id and config.TELEGRAM_BOT_TOKEN:
             try:
@@ -562,6 +569,7 @@ async def cleanup_old_jobs():
         try:
             await asyncio.sleep(600)  # Check every 10 minutes
             now = time.time()
+            # 1. Clear in-memory tracked expired jobs
             expired = [jid for jid, j in JOBS.items() if now - j.get("created_at", now) > config.JOB_TTL_SECONDS]
             for jid in expired:
                 jdir = config.WORK_DIR / jid
@@ -570,8 +578,72 @@ async def cleanup_old_jobs():
                     shutil.rmtree(jdir, ignore_errors=True)
                 JOBS.pop(jid, None)
                 logger.info(f"Purged expired job work directory: {jid}")
+
+            # 2. Sweep any orphaned disk directories older than TTL
+            if config.WORK_DIR.exists():
+                for d in config.WORK_DIR.iterdir():
+                    if d.is_dir() and (now - d.stat().st_mtime > config.JOB_TTL_SECONDS):
+                        import shutil
+                        shutil.rmtree(d, ignore_errors=True)
+                        logger.info(f"Swept orphaned work directory: {d.name}")
+
         except Exception as e:
             logger.warning(f"Error during job cleanup: {e}")
+
+async def handle_webhook_ingest(request: web.Request) -> web.Response:
+    """
+    Webhook endpoint for n8n automation and external radar scrapers.
+    Accepts video URL and triggers end-to-end video processing.
+    """
+    secret = request.headers.get("X-Webhook-Secret") or request.query.get("secret")
+    if config.WEBHOOK_SECRET and secret != config.WEBHOOK_SECRET:
+        return web.json_response({"error": "Unauthorized webhook"}, status=401)
+
+    try:
+        data = await request.json()
+    except Exception:
+        return web.json_response({"error": "Invalid JSON body"}, status=400)
+
+    url = data.get("url", "").strip()
+    if not url:
+        return web.json_response({"error": "Missing video url"}, status=400)
+
+    job_id = f"n8n_{uuid.uuid4().hex[:6]}"
+    job_dir = config.WORK_DIR / job_id
+    job_dir.mkdir(parents=True, exist_ok=True)
+
+    preset = data.get("preset", "gist")
+    color_grade = data.get("color_grade", "capcut_viral")
+    audio_mode = data.get("audio_mode", "outro_hook")
+    watermark = data.get("watermark", config.DEFAULT_WATERMARK)
+
+    JOBS[job_id] = {
+        "id": job_id,
+        "status": "queued",
+        "step": "ingest",
+        "created_at": time.time(),
+        "url": url,
+        "job_dir": job_dir,
+        "source_type": "url"
+    }
+
+    asyncio.create_task(execute_pipeline(
+        job_id,
+        preset_key=preset,
+        start=data.get("start", 0),
+        end=data.get("end", 60),
+        note=data.get("note", "n8n auto trigger"),
+        watermark=watermark,
+        color_grade=color_grade,
+        audio_mode=audio_mode
+    ))
+
+    return web.json_response({
+        "status": "accepted",
+        "job_id": job_id,
+        "poll_url": f"/api/status/{job_id}",
+        "message": "Job initiated successfully via n8n"
+    })
 
 def create_app() -> web.Application:
     """Configures the aiohttp web application and routing."""
@@ -589,6 +661,7 @@ def create_app() -> web.Application:
     app.router.add_get("/api/logs/{job_id}", handle_logs)
     app.router.add_get("/api/video/{job_id}", handle_video)
     app.router.add_post("/api/youtube_upload/{job_id}", handle_youtube_upload)
+    app.router.add_post("/api/webhook/ingest", handle_webhook_ingest)
     
     # Monitor & Approval Queue API
     app.router.add_get("/api/monitor/settings", handle_monitor_settings_get)

@@ -562,6 +562,18 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 youtube_video_id=res.get("video_id", ""),
                 youtube_url=res.get("video_url", "")
             )
+            try:
+                from pipeline import obsidian_sync
+                obsidian_sync.save_short_to_obsidian({
+                    "title": post["seo_title"],
+                    "youtube_url": res.get("video_url", ""),
+                    "source_url": post.get("source_url", ""),
+                    "topic_title": post.get("title", ""),
+                    "description": post["seo_desc"],
+                    "hashtags": post.get("seo_tags") or []
+                }, status="published")
+            except Exception:
+                pass
             await query.edit_message_caption(
                 f"🎉 **Published Successfully to YouTube Shorts!**\n\n"
                 f"✨ **Title**: {post['seo_title']}\n"

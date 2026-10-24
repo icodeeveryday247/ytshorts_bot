@@ -13,3 +13,5 @@ __pycache__/
 *.mp4
 *.log
 *.db
+.agents/
+yt_shorts_vault/.obsidian/

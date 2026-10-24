@@ -226,6 +226,21 @@ async def process_detected_post(source: dict, post_meta: dict, bot_app=None) -> 
                 )
                 logger.info(f"🎉 Auto-Pilot published post {post_id} -> {res.get('video_url')}")
 
+                # Sync to Obsidian Published Vault
+                try:
+                    from pipeline import obsidian_sync
+                    obsidian_sync.save_short_to_obsidian({
+                        "title": seo_title,
+                        "youtube_url": res.get("video_url", ""),
+                        "source_url": source_url,
+                        "topic_title": clip_title,
+                        "narration": script_data.get("narration", "") if script_data else "",
+                        "description": seo_desc,
+                        "hashtags": seo_tags
+                    }, status="published")
+                except Exception as obs_e:
+                    logger.debug(f"Obsidian sync notice: {obs_e}")
+
                 # Notify Telegram user
                 chat_id = db.get_setting("notification_chat_id")
                 if bot_app and chat_id:
@@ -250,6 +265,21 @@ async def process_detected_post(source: dict, post_meta: dict, bot_app=None) -> 
             # Mode A: Human-in-the-Loop Approval (Recommended)
             db.update_post(post_id, status="pending_approval")
             logger.info(f"🛡️ [Mode A: Approval] Post {post_id} rendered and waiting for approval.")
+
+            # Sync to Obsidian Queue Vault
+            try:
+                from pipeline import obsidian_sync
+                obsidian_sync.save_short_to_obsidian({
+                    "title": seo_title,
+                    "youtube_url": "",
+                    "source_url": source_url,
+                    "topic_title": clip_title,
+                    "narration": script_data.get("narration", "") if script_data else "",
+                    "description": seo_desc,
+                    "hashtags": seo_tags
+                }, status="queued")
+            except Exception as obs_e:
+                logger.debug(f"Obsidian sync notice: {obs_e}")
 
             # Send preview to Telegram chat with inline approval buttons
             chat_id = db.get_setting("notification_chat_id")

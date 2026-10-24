@@ -8,8 +8,26 @@ load_dotenv()
 BASE_DIR = Path(__file__).resolve().parent
 WORK_DIR = BASE_DIR / "work"
 WEBAPP_DIR = BASE_DIR / "webapp"
+OBSIDIAN_VAULT_DIR = BASE_DIR / os.getenv("OBSIDIAN_VAULT_DIR", "yt_shorts_vault")
 WORK_DIR.mkdir(parents=True, exist_ok=True)
 WEBAPP_DIR.mkdir(parents=True, exist_ok=True)
+OBSIDIAN_VAULT_DIR.mkdir(parents=True, exist_ok=True)
+
+# n8n Cloud Configuration
+N8N_URL = os.getenv("N8N_URL", "https://jaydenspark.app.n8n.cloud/")
+N8N_API_KEY = os.getenv("N8N_API_KEY", "")
+WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "shorts_studio_secure_key_2026")
+
+# Cobalt Turbo Downloader
+COBALT_API_URL = os.getenv("COBALT_API_URL", "").rstrip("/")
+COBALT_API_KEY = os.getenv("COBALT_API_KEY", "")
+COBALT_INSTANCES = [
+    "https://cobalt.api.scot",
+    "https://dl.khannas.in",
+    "https://cobalt.kwiatekm.tokyo",
+    "https://cobalt.xy24.org"
+]
+COBALT_TIMEOUT = 8
 
 # Telegram & Gemini Credentials
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")

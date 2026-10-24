@@ -192,6 +192,89 @@ class YtDlpLogger:
         if self.log_fn:
             self.log_fn(f"❌ {msg.strip()}")
 
+def download_via_cobalt(url: str, out_raw_path: Path, log_fn=None) -> tuple[bool, dict]:
+    """
+    Attempts to download video stream using Cobalt Turbo API with high-speed direct CDN streaming.
+    Returns (success: bool, meta: dict).
+    """
+    import urllib.request
+    import json
+
+    instances = []
+    if config.COBALT_API_URL:
+        instances.append(config.COBALT_API_URL)
+    instances.extend(config.COBALT_INSTANCES)
+
+    for instance in instances:
+        instance_url = instance.rstrip("/") + "/"
+        try:
+            if log_fn:
+                log_fn(f"⚡ Testing Cobalt Turbo stream ({instance[:28]})...")
+            
+            headers = {
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+                "User-Agent": UA
+            }
+            if config.COBALT_API_KEY:
+                headers["Authorization"] = f"Bearer {config.COBALT_API_KEY}"
+
+            body = json.dumps({
+                "url": url,
+                "videoQuality": "1080",
+                "downloadMode": "auto"
+            }).encode("utf-8")
+
+            req = urllib.request.Request(instance_url, data=body, headers=headers)
+            with urllib.request.urlopen(req, timeout=config.COBALT_TIMEOUT) as resp:
+                if resp.status == 200:
+                    data = json.loads(resp.read().decode("utf-8"))
+                    stream_url = data.get("url")
+                    if not stream_url and data.get("picker"):
+                        for item in data.get("picker", []):
+                            if item.get("type") == "video" or item.get("url"):
+                                stream_url = item.get("url")
+                                break
+
+                    if stream_url:
+                        if log_fn:
+                            log_fn("⚡ Cobalt Turbo stream acquired! Downloading direct MP4...")
+                        
+                        dl_req = urllib.request.Request(stream_url, headers={"User-Agent": UA})
+                        downloaded_bytes = 0
+                        with urllib.request.urlopen(dl_req, timeout=35) as dl_resp, open(out_raw_path, "wb") as f:
+                            total_size = int(dl_resp.headers.get("content-length", 0))
+                            last_log_t = time.time()
+                            while True:
+                                chunk = dl_resp.read(1024 * 512)
+                                if not chunk:
+                                    break
+                                f.write(chunk)
+                                downloaded_bytes += len(chunk)
+                                now = time.time()
+                                if log_fn and (now - last_log_t >= 1.5):
+                                    last_log_t = now
+                                    mb = downloaded_bytes / (1024 * 1024)
+                                    tot_str = f" / {total_size / (1024*1024):.1f} MB" if total_size > 0 else ""
+                                    log_fn(f"⚡ Cobalt Turbo: {mb:.1f} MB{tot_str} streamed...")
+
+                        if out_raw_path.exists() and out_raw_path.stat().st_size > 10000:
+                            mb = out_raw_path.stat().st_size / (1024 * 1024)
+                            if log_fn:
+                                log_fn(f"⚡ Cobalt Turbo download finished ({mb:.1f} MB)!")
+                            return True, {
+                                "title": data.get("filename") or "Social Video",
+                                "description": "",
+                                "tags": ["Shorts", "Viral"]
+                            }
+        except Exception as e:
+            logger.debug(f"Cobalt instance {instance} skipped: {e}")
+            continue
+
+    if log_fn:
+        log_fn("ℹ️ Cobalt Turbo unavailable; seamlessly switching to yt-dlp...")
+    return False, {}
+
 def download_clip(source_url: str, out_dir: Path, start: int = None, end: int = None, log_fn=None) -> tuple[Path, dict]:
     """
     Downloads clean video stream with robust format fallbacks and fast, reliable FFmpeg slicing.
@@ -208,49 +291,63 @@ def download_clip(source_url: str, out_dir: Path, start: int = None, end: int = 
         log_fn(msg)
 
     # Temporary raw output template before slicing
+    raw_file = out_dir / "raw_source.mp4"
     raw_template = str(out_dir / "raw_source.%(ext)s")
+    meta_dict = {}
 
-    opts = {
-        "outtmpl": raw_template,
-        "format": "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
-        "merge_output_format": "mp4",
-        "quiet": False,
-        "no_warnings": False,
-        "noplaylist": True,
-        "socket_timeout": 25,
-        "retries": 3,
-        "fragment_retries": 3,
-        "http_headers": UA,
-        "logger": YtDlpLogger(log_fn),
-        # Bypass YouTube bot-checks on cloud hosts like Render
-        "extractor_args": {
-            "youtube": {
-                "player_client": ["android", "ios", "web"]
+    # Fast-Path: Attempt Cobalt Turbo first
+    cobalt_ok, cobalt_meta = download_via_cobalt(canonical_url, raw_file, log_fn=log_fn)
+    if cobalt_ok and raw_file.exists() and raw_file.stat().st_size > 10000:
+        meta_dict = cobalt_meta
+    else:
+        # Fallback to hardened yt-dlp extractor
+        opts = {
+            "outtmpl": raw_template,
+            "format": "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
+            "merge_output_format": "mp4",
+            "quiet": False,
+            "no_warnings": False,
+            "noplaylist": True,
+            "socket_timeout": 25,
+            "retries": 3,
+            "fragment_retries": 3,
+            "http_headers": UA,
+            "logger": YtDlpLogger(log_fn),
+            # Bypass YouTube bot-checks on cloud hosts like Render
+            "extractor_args": {
+                "youtube": {
+                    "player_client": ["android", "ios", "web"]
+                }
             }
         }
-    }
 
-    meta_dict = {}
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        if log_fn:
-            log_fn("Extracting stream metadata and downloading formats...")
-        info = ydl.extract_info(canonical_url, download=True)
-        if info:
-            meta_dict = {
-                "title": info.get("title", ""),
-                "description": (info.get("description") or "")[:400],
-                "track": info.get("track") or "",
-                "artist": info.get("artist") or "",
-                "uploader": info.get("uploader", ""),
-                "tags": info.get("tags") or []
-            }
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            if log_fn:
+                log_fn("Extracting stream metadata and downloading formats...")
+            info = ydl.extract_info(canonical_url, download=True)
+            if info:
+                meta_dict = {
+                    "title": info.get("title", ""),
+                    "description": (info.get("description") or "")[:400],
+                    "track": info.get("track") or "",
+                    "artist": info.get("artist") or "",
+                    "uploader": info.get("uploader", ""),
+                    "tags": info.get("tags") or []
+                }
 
     # Locate downloaded raw file
-    raw_file = None
+    found_raw = None
     for p in out_dir.glob("raw_source.*"):
         if p.suffix.lower() in [".mp4", ".mkv", ".mov", ".webm"]:
-            raw_file = p
+            found_raw = p
             break
+
+    if not found_raw or not found_raw.exists():
+        for p in out_dir.glob("source.*"):
+            if p.suffix.lower() in [".mp4", ".mkv", ".mov", ".webm"]:
+                found_raw = p
+                break
+    raw_file = found_raw
 
     if not raw_file or not raw_file.exists():
         # Fallback check if it was named source directly
