@@ -9,7 +9,8 @@ let presetsData = {};
 let selectedColorGrade = 'capcut_viral';
 let selectedFraming = 'blur';
 let selectedAudioMode = 'outro_hook';
-let selectedWatermarkStyle = 'cover';
+let selectedWatermarkStyle = 'wide_torso';
+let selectedCaptionStyle = 'frosted_box';
 let colorGradesData = {};
 let selectedWatermarkPos = 'top';
 
@@ -148,6 +149,9 @@ async function loadMonitorData() {
       const pending = await pRes.json();
       renderPendingQueue(pending);
     }
+
+    // Load scraper session cookies status
+    loadCookiesStatus();
   } catch (err) {
     console.error('Error loading monitor data:', err);
   }
@@ -193,6 +197,10 @@ async function updateMonitorPrivacy(priv) {
 async function submitAddSource() {
   const plat = document.getElementById('mon-platform').value;
   const handle = document.getElementById('mon-handle').value.trim();
+  const cadence = parseInt(document.getElementById('mon-cadence')?.value || 0);
+  const sort = document.getElementById('mon-sort')?.value || 'recent';
+  const group = document.getElementById('mon-playlist-group')?.value.trim() || '';
+
   if (!handle) {
     alert('Please enter a username or profile URL.');
     return;
@@ -200,10 +208,17 @@ async function submitAddSource() {
   const res = await apiFetch('/api/monitor/sources', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ platform: plat, handle_or_url: handle })
+    body: JSON.stringify({
+      platform: plat,
+      handle_or_url: handle,
+      cadence_per_day: cadence,
+      sort_preference: sort,
+      playlist_group: group
+    })
   });
   if (res.ok) {
     document.getElementById('mon-handle').value = '';
+    if (document.getElementById('mon-playlist-group')) document.getElementById('mon-playlist-group').value = '';
     loadMonitorData();
   } else {
     alert('Failed to add source');
@@ -218,42 +233,82 @@ function renderMonitorSources(sources) {
     el.innerHTML = '<p style="font-size: 0.85rem; color: var(--text-dim); text-align: center; padding: 16px 0;">No accounts monitored yet. Add one above!</p>';
     return;
   }
-  el.innerHTML = sources.map(s => `
-    <div style="display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; background: rgba(255,255,255,0.03); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); margin-bottom: 8px;">
-      <div>
-        <div style="font-weight: 600; font-size: 0.88rem; color: #fff;">${s.name} <span style="font-size: 0.72rem; padding: 2px 6px; border-radius: 4px; background: rgba(99,102,241,0.2); color: var(--accent-cyan); text-transform: uppercase;">${s.platform}</span></div>
-        <div style="font-size: 0.74rem; color: var(--text-dim); margin-top: 2px;">${s.target_url}</div>
+  el.innerHTML = sources.map(s => {
+    const cadText = s.cadence_per_day > 0 ? `📅 ${s.cadence_per_day} eps/day` : '⚡ Live';
+    const sortLabels = { recent: '🆕 Recent', views: '🔥 Top Views', series: '🎬 Series', random: '🎲 Random' };
+    const sortText = sortLabels[s.sort_preference] || '🆕 Recent';
+    const groupBadge = s.playlist_group ? `<span style="font-size: 0.68rem; padding: 2px 7px; border-radius: 4px; background: rgba(245,158,11,0.18); color: #fbbf24;">📁 ${s.playlist_group}</span>` : '';
+
+    return `
+      <div style="display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; background: rgba(255,255,255,0.03); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); margin-bottom: 10px;">
+        <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
+          <div>
+            <div style="font-weight: 700; font-size: 0.9rem; color: #fff; display: flex; align-items: center; gap: 6px;">
+              ${s.name}
+              <span style="font-size: 0.68rem; padding: 2px 6px; border-radius: 4px; background: rgba(99,102,241,0.2); color: var(--accent-cyan); text-transform: uppercase;">${s.platform}</span>
+              ${groupBadge}
+            </div>
+            <div style="font-size: 0.72rem; color: var(--text-dim); margin-top: 2px; word-break: break-all;">${s.target_url}</div>
+          </div>
+          <div style="display: flex; gap: 6px; align-items: center;">
+            <span style="font-size: 0.7rem; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: rgba(16,185,129,0.15); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.3);">${cadText}</span>
+            <span style="font-size: 0.7rem; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: rgba(99,102,241,0.15); color: #c7d2fe; border: 1px solid rgba(99,102,241,0.3);">${sortText}</span>
+          </div>
+        </div>
+        <div style="display: flex; gap: 8px; justify-content: flex-end; align-items: center; padding-top: 6px; border-top: 1px solid rgba(255,255,255,0.05);">
+          <button class="btn-primary" style="padding: 4px 12px; font-size: 0.76rem;" onclick="openCatalogModal('${s.target_url}', ${s.id}, '${s.name}')">🔍 Inspect Catalog</button>
+          <button class="btn-secondary" style="padding: 4px 10px; font-size: 0.74rem;" onclick="toggleSource(${s.id})">${s.enabled ? 'Pause' : 'Resume'}</button>
+          <button class="btn-secondary" style="padding: 4px 10px; font-size: 0.74rem; color: var(--accent-red);" onclick="deleteSource(${s.id})">Delete</button>
+        </div>
       </div>
-      <div style="display: flex; gap: 6px;">
-        <button class="btn-secondary" style="padding: 4px 8px; font-size: 0.72rem;" onclick="toggleSource(${s.id})">${s.enabled ? 'Pause' : 'Resume'}</button>
-        <button class="btn-secondary" style="padding: 4px 8px; font-size: 0.72rem; color: var(--accent-red);" onclick="deleteSource(${s.id})">Delete</button>
-      </div>
-    </div>
-  `).join('');
+    `;
+  }).join('');
 }
 
-async function toggleSource(id) {
-  await apiFetch(`/api/monitor/sources/${id}/toggle`, { method: 'POST' });
-  loadMonitorData();
-}
+async function loadScheduledQueue() {
+  try {
+    const res = await apiFetch('/api/monitor/scheduled');
+    if (!res.ok) return;
+    const items = await res.json();
+    const countBadge = document.getElementById('scheduled-count-badge');
+    if (countBadge) countBadge.textContent = items.length;
 
-async function deleteSource(id) {
-  if (confirm('Delete this monitored source?')) {
-    await apiFetch(`/api/monitor/sources/${id}`, { method: 'DELETE' });
-    loadMonitorData();
+    const el = document.getElementById('scheduled-queue-list');
+    if (!el) return;
+
+    if (!items.length) {
+      el.innerHTML = '<p style="font-size: 0.82rem; color: var(--text-dim); text-align: center; padding: 14px 0;">No drip episodes queued. Inspect a channel or playlist to queue episodes!</p>';
+      return;
+    }
+
+    el.innerHTML = items.map(it => {
+      const epBadge = it.episode > 0 ? `<span class="pill-badge" style="background: rgba(99,102,241,0.25); color: #818cf8; padding: 2px 6px;">🎬 Part ${it.episode}</span>` : '';
+      return `
+        <div style="display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; background: rgba(255,255,255,0.03); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); margin-bottom: 8px;">
+          <div style="display: flex; align-items: center; gap: 10px; flex: 1; overflow: hidden;">
+            ${it.thumbnail ? `<img src="${it.thumbnail}" style="width: 52px; height: 38px; border-radius: 4px; object-fit: cover;">` : ''}
+            <div style="overflow: hidden;">
+              <div style="font-weight: 600; font-size: 0.84rem; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                ${epBadge} ${it.title || 'Scheduled Clip'}
+              </div>
+              <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 2px;">
+                ⏰ Release: <span style="color: var(--accent-gold);">${it.scheduled_for} UTC</span> • Mode: ${it.mode}
+              </div>
+            </div>
+          </div>
+          <button class="btn-secondary" style="padding: 3px 8px; font-size: 0.7rem; color: var(--accent-red); margin-left: 8px;" onclick="cancelScheduledPost(${it.id})">Cancel</button>
+        </div>
+      `;
+    }).join('');
+  } catch (err) {
+    console.error('Error loading scheduled queue:', err);
   }
 }
 
-async function triggerScanNow() {
-  const btn = event.target;
-  btn.textContent = '⏳ Scanning...';
-  try {
-    const res = await apiFetch('/api/monitor/check_now', { method: 'POST' });
-    const data = await res.json();
-    alert(`Scan completed! Checked ${data.result?.sources_checked || 0} sources. Found ${data.result?.new_posts || 0} new posts.`);
-    loadMonitorData();
-  } finally {
-    btn.textContent = '🔄 Scan Now';
+async function cancelScheduledPost(id) {
+  if (confirm('Cancel this scheduled drip release?')) {
+    await apiFetch(`/api/monitor/scheduled/${id}`, { method: 'DELETE' });
+    loadScheduledQueue();
   }
 }
 
@@ -265,44 +320,64 @@ function renderPendingQueue(posts) {
     el.innerHTML = '<p style="font-size: 0.85rem; color: var(--text-dim); text-align: center; padding: 16px 0;">No posts currently awaiting approval.</p>';
     return;
   }
-  el.innerHTML = posts.map(p => `
-    <div style="padding: 12px; background: rgba(255,255,255,0.03); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); margin-bottom: 12px;">
-      <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 6px;">
-        <span style="font-size: 0.72rem; padding: 2px 6px; border-radius: 4px; background: rgba(245,158,11,0.2); color: var(--accent-gold); text-transform: uppercase;">Awaiting Approval</span>
-        <span style="font-size: 0.72rem; color: var(--text-dim);">${p.platform}</span>
+  el.innerHTML = posts.map(p => {
+    const epBadge = p.episode > 0 ? `<span style="font-size: 0.7rem; font-weight: 800; padding: 2px 7px; border-radius: 4px; background: rgba(99,102,241,0.25); color: #818cf8;">🎬 Part ${p.episode}</span>` : '';
+    const viewsBadge = p.view_count > 0 ? `<span style="font-size: 0.7rem; font-weight: 700; padding: 2px 7px; border-radius: 4px; background: rgba(239,68,68,0.2); color: #f87171;">🔥 ${p.view_count >= 1000000 ? (p.view_count/1000000).toFixed(1)+'M' : (p.view_count/1000).toFixed(1)+'K'}</span>` : '';
+    
+    // Video streaming URL if rendered
+    const videoUrl = p.job_dir ? `/api/video/${p.job_dir.split(/[\\\\/]/).pop()}` : '';
+
+    return `
+      <div class="pending-post-card">
+        <div class="pending-post-header">
+          <div style="display: flex; align-items: center; gap: 6px;">
+            <span style="font-size: 0.7rem; font-weight: 700; padding: 2px 6px; border-radius: 4px; background: rgba(245,158,11,0.2); color: #fbbf24; text-transform: uppercase;">🛡️ Mode A: Awaiting Approval</span>
+            ${epBadge}
+            ${viewsBadge}
+          </div>
+          <span style="font-size: 0.72rem; color: var(--text-dim); text-transform: uppercase;">${p.platform}</span>
+        </div>
+
+        <div class="pending-post-body">
+          <div>
+            ${videoUrl ? `
+              <video src="${videoUrl}" controls playsinline preload="metadata" class="pending-video-thumb"></video>
+            ` : (p.thumbnail ? `
+              <img src="${p.thumbnail}" class="pending-video-thumb">
+            ` : `
+              <div class="pending-video-thumb" style="display: flex; align-items: center; justify-content: center; color: var(--text-dim); font-size: 0.75rem;">🎬 Ready</div>
+            `)}
+          </div>
+          <div class="pending-details">
+            <div>
+              <label class="field-label" style="font-size: 0.65rem; color: var(--accent-gold); margin-bottom: 2px;">SEO TITLE (CLICK TO EDIT)</label>
+              <input type="text" id="post-title-${p.id}" class="pending-title-input" value="${(p.seo_title || p.title || '').replace(/"/g, '&quot;')}">
+            </div>
+            <div>
+              <label class="field-label" style="font-size: 0.65rem; color: var(--accent-gold); margin-bottom: 2px;">SEO DESCRIPTION & CREDITS</label>
+              <textarea id="post-desc-${p.id}" class="pending-desc-input">${p.seo_desc || ''}</textarea>
+            </div>
+            <div class="pending-actions">
+              <button class="btn-primary" style="flex: 2; padding: 8px 14px; font-size: 0.82rem;" onclick="approvePendingPost(${p.id})">🚀 Approve & Publish to YouTube</button>
+              <button class="btn-secondary" style="flex: 1; padding: 8px 10px; font-size: 0.78rem;" onclick="savePendingPostEdits(${p.id})">💾 Save</button>
+              <button class="btn-secondary" style="flex: 1; padding: 8px 10px; font-size: 0.78rem; color: var(--accent-red);" onclick="discardPendingPost(${p.id})">Discard</button>
+            </div>
+          </div>
+        </div>
       </div>
-      <div style="font-weight: 700; font-size: 0.92rem; color: #fff; margin-bottom: 4px;">${p.seo_title || p.title}</div>
-      <div style="font-size: 0.76rem; color: var(--text-muted); margin-bottom: 10px;">${(p.seo_desc || '').slice(0, 160)}...</div>
-      <div style="display: flex; gap: 8px;">
-        <button class="btn-primary" style="flex: 2; padding: 6px 12px; font-size: 0.8rem;" onclick="approvePendingPost(${p.id})">🚀 Approve & Publish</button>
-        <button class="btn-secondary" style="flex: 1; padding: 6px 12px; font-size: 0.8rem; color: var(--accent-red);" onclick="discardPendingPost(${p.id})">Discard</button>
-      </div>
-    </div>
-  `).join('');
+    `;
+  }).join('');
 }
 
-async function approvePendingPost(id) {
-  const btn = event.target;
-  btn.textContent = 'Publishing...';
-  try {
-    const res = await apiFetch(`/api/monitor/approve/${id}`, { method: 'POST' });
-    const data = await res.json();
-    if (data.status === 'success') {
-      alert(`🎉 Published successfully to YouTube!\n${data.video_url}`);
-      loadMonitorData();
-    } else {
-      alert(`Upload notice: ${data.message || 'Error uploading'}`);
-    }
-  } catch (err) {
-    alert(`Error: ${err}`);
-  }
-}
-
-async function discardPendingPost(id) {
-  if (confirm('Discard this post?')) {
-    await apiFetch(`/api/monitor/discard/${id}`, { method: 'POST' });
-    loadMonitorData();
-  }
+async function savePendingPostEdits(id) {
+  const title = document.getElementById(`post-title-${id}`)?.value || '';
+  const desc = document.getElementById(`post-desc-${id}`)?.value || '';
+  await apiFetch(`/api/monitor/posts/${id}/update`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ seo_title: title, seo_desc: desc })
+  });
+  alert('Post metadata saved!');
 }
 
 function handleSelectedVideo(file) {
@@ -526,8 +601,16 @@ function selectWatermarkPos(pos) {
 
 function selectWatermarkStyle(style) {
   selectedWatermarkStyle = style;
-  ['cover', 'transparent'].forEach((s) => {
+  ['wide_torso', 'cover', 'transparent'].forEach((s) => {
     const card = document.getElementById(`wm-style-${s}`);
+    if (card) card.classList.toggle('selected', s === style);
+  });
+}
+
+function selectCaptionStyle(style) {
+  selectedCaptionStyle = style;
+  ['frosted_box', 'solid_box', 'karaoke_pop'].forEach((s) => {
+    const card = document.getElementById(`cap-style-${s}`);
     if (card) card.classList.toggle('selected', s === style);
   });
 }
@@ -743,6 +826,7 @@ async function startGeneration() {
         color_grade: selectedColorGrade,
         watermark_pos: selectedWatermarkPos,
         watermark_style: selectedWatermarkStyle,
+        caption_style: selectedCaptionStyle,
         framing: selectedFraming,
         audio_mode: selectedAudioMode,
         telegram_user_id: tg?.initDataUnsafe?.user?.id || null
@@ -758,158 +842,338 @@ async function startGeneration() {
   }
 }
 
-async function pollJobStatus(jobId) {
-  const modal = document.getElementById('modal-process');
-  const title = document.getElementById('process-title');
-  const status = document.getElementById('process-status');
-  const fill = document.getElementById('progress-bar-fill');
-  const pct = document.getElementById('progress-percent');
+// ==================== Visual Catalog & Series Browser Modal Engine ====================
+let currentCatalogItems = [];
+let selectedCatalogItemIds = new Set();
+let activeCatalogSourceId = 0;
+let activeCatalogUrl = '';
+let activeCatalogSort = 'recent';
 
-  const interval = setInterval(async () => {
-    try {
-      const res = await apiFetch(`/api/status/${jobId}`);
-      if (!res.ok) return;
-      const data = await res.json();
-
-      // Render live logs in the modal terminal box
-      if (data.logs && data.logs.length) {
-        const logBox = document.getElementById('process-live-logs');
-        const container = document.getElementById('process-log-container');
-        if (logBox) {
-          logBox.innerHTML = data.logs.slice(-12).map(l => {
-            const isErr = l.includes('[ERROR]') || l.includes('Error') || l.includes('❌');
-            const color = isErr ? '#f87171' : '#a5b4fc';
-            return `<div style="color:${color}; margin-bottom: 2px;">> ${l}</div>`;
-          }).join('');
-          if (container) container.scrollTop = container.scrollHeight;
-        }
-      }
-
-      if (data.step === 'downloading') {
-        title.textContent = 'Downloading Source Stream';
-        status.textContent = data.last_log || 'Fetching and slicing video stream...';
-        fill.style.width = '30%';
-        pct.textContent = '30%';
-        document.getElementById('step-upload').classList.add('active');
-      } else if (data.step === 'script') {
-        title.textContent = 'Gemini Multimodal Analysis';
-        status.textContent = data.last_log || 'Identifying movie/actors & crafting viral script...';
-        fill.style.width = '60%';
-        pct.textContent = '60%';
-        document.getElementById('step-upload').classList.add('done');
-        document.getElementById('step-ai').classList.add('active');
-        document.getElementById('step-tts').classList.add('active');
-      } else if (data.step === 'tts') {
-        title.textContent = 'Neural Voiceover Synthesis';
-        status.textContent = data.last_log || 'Generating voice with outro engagement hook...';
-        fill.style.width = '78%';
-        pct.textContent = '78%';
-        document.getElementById('step-tts').classList.add('done');
-        document.getElementById('step-render').classList.add('active');
-      } else if (data.step === 'render') {
-        title.textContent = currentVideoFormat === 'long' ? 'FFmpeg 16:9 Landscape Cinema Render' : 'FFmpeg 9:16 Adaptive Render';
-        const rPct = typeof data.render_pct === 'number' ? data.render_pct : 0;
-        // Dynamically scale render progress between 80% and 99%
-        const currentProgress = Math.min(99, Math.max(80, 80 + Math.round(rPct * 0.19)));
-        fill.style.width = `${currentProgress}%`;
-        pct.textContent = `${currentProgress}%`;
-        status.textContent = data.last_log || (currentVideoFormat === 'long' ? 'Preserving original audio & applying cinema grading...' : 'Dynamic audio ducking & burning safe-zone captions...');
-        document.getElementById('step-tts').classList.add('done');
-        document.getElementById('step-render').classList.add('active');
-      } else if (data.status === 'success') {
-        clearInterval(interval);
-        fill.style.width = '100%';
-        pct.textContent = '100%';
-        modal.classList.remove('active');
-
-        if (tg?.HapticFeedback) {
-          tg.HapticFeedback.notificationOccurred('success');
-        }
-
-        await displayResult(data);
-      } else if (data.status === 'error') {
-        clearInterval(interval);
-        modal.classList.remove('active');
-        alert(`Render Error: ${data.error}`);
-      }
-    } catch (e) {
-      console.error('Polling error', e);
-    }
-  }, 1800);
+function triggerQuickInspect() {
+  const url = document.getElementById('quick-inspect-url')?.value.trim();
+  if (!url) {
+    alert('Please enter a channel handle (@creator) or video link to inspect.');
+    return;
+  }
+  openCatalogModal(url, 0, 'Catalog Preview');
 }
 
-async function displayResult(data) {
-  document.getElementById('section-result').style.display = 'block';
-  const player = document.getElementById('result-player');
-  const dlBtn = document.getElementById('btn-download');
+async function openCatalogModal(url, sourceId = 0, name = '') {
+  activeCatalogUrl = url;
+  activeCatalogSourceId = sourceId;
+  activeCatalogSort = 'recent';
+  selectedCatalogItemIds.clear();
+  updateSelectedCountLabel();
 
-  const cleanTitle = data.title || (currentVideoFormat === 'long' ? 'Cinematic Video' : 'Untitled Short #Shorts');
-  document.getElementById('result-title').textContent = cleanTitle;
-  document.getElementById('result-script').textContent = data.narration || '(Visual Retouch Only)';
+  const modal = document.getElementById('modal-catalog');
+  const titleEl = document.getElementById('catalog-channel-title');
+  const metaEl = document.getElementById('catalog-channel-meta');
+  const gridEl = document.getElementById('catalog-items-grid');
+  const loaderEl = document.getElementById('catalog-loading');
 
-  // Meta Badges
-  const isGist = data.content_type === 'gist';
-  const topicLabel = isGist ? '🔥 Topic' : '🍿 Movie';
-  document.getElementById('badge-movie').textContent = `${topicLabel}: ${data.topic_title || data.movie_title || 'Auto-Detected'}`;
-  document.getElementById('badge-music').textContent = `🎵 Music: ${data.music_track || 'Original Audio'}`;
+  if (titleEl) titleEl.textContent = name || url;
+  if (metaEl) metaEl.textContent = 'Fetching catalog entries...';
+  if (gridEl) gridEl.innerHTML = '';
+  if (loaderEl) loaderEl.style.display = 'block';
 
-  // Full Description & Disclaimer
-  document.getElementById('result-desc').textContent = data.description || '';
+  // Set active sort chip
+  document.querySelectorAll('.sort-chip').forEach(c => c.classList.remove('active'));
+  document.getElementById('sort-recent')?.classList.add('active');
 
-  window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+  modal.classList.add('active');
 
-  // Stream video via Blob with ngrok bypass header to prevent iOS Safari ERR_NGROK_6024
   try {
-    const res = await apiFetch(data.video_url);
-    if (res.ok) {
-      const blob = await res.blob();
-      const localUrl = URL.createObjectURL(blob);
-      player.src = localUrl;
-      dlBtn.href = localUrl;
-      dlBtn.download = cleanTitle.replace(/[^\w\s-]/g, '').trim() + '.mp4';
-      player.load();
-      player.play().catch(() => {});
+    const res = await apiFetch('/api/monitor/inspect', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: url, limit: 40, sort_by: activeCatalogSort })
+    });
+    const data = await res.json();
+    if (data.ok) {
+      currentCatalogItems = data.items || [];
+      if (titleEl) titleEl.textContent = data.channel_title || name || url;
+      if (metaEl) metaEl.textContent = `Found ${data.total || currentCatalogItems.length} videos • Click cards to select for drip release`;
+      renderCatalogGrid(currentCatalogItems);
     } else {
-      player.src = data.video_url;
-      dlBtn.href = data.video_url;
+      if (metaEl) metaEl.textContent = `Error: ${data.error || 'Could not load catalog'}`;
+      gridEl.innerHTML = `<p style="grid-column: 1/-1; text-align: center; color: var(--accent-red); padding: 30px 0;">Failed to fetch catalog: ${data.error || 'Network error'}</p>`;
     }
   } catch (err) {
-    console.warn('Blob stream fallback:', err);
-    player.src = data.video_url;
-    dlBtn.href = data.video_url;
-  }
-}
-
-async function uploadToYouTube() {
-  if (!currentJobId) return;
-  const btn = document.getElementById('btn-youtube-upload');
-  btn.textContent = '🚀 Uploading to YouTube...';
-  try {
-    const res = await apiFetch(`/api/youtube_upload/${currentJobId}`, { method: 'POST' });
-    const data = await res.json();
-    if (data.status === 'success') {
-      alert(`🎉 Successfully uploaded to YouTube!\nWatch Short: ${data.video_url}\n(Saved as ${data.privacy} for review)`);
-    } else {
-      alert(`YouTube Notice: ${data.message}`);
-    }
-  } catch (e) {
-    alert(`Upload error: ${e.message}`);
+    if (metaEl) metaEl.textContent = `Network error: ${err.message}`;
   } finally {
-    btn.textContent = '📤 Upload Directly to YouTube';
+    if (loaderEl) loaderEl.style.display = 'none';
   }
 }
 
-function copyText(elemId) {
-  const text = document.getElementById(elemId).textContent;
-  navigator.clipboard.writeText(text);
-  if (tg?.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
-  alert('Copied to clipboard!');
+function closeCatalogModal() {
+  document.getElementById('modal-catalog')?.classList.remove('active');
 }
 
-function resetStudio() {
-  document.getElementById('section-result').style.display = 'none';
-  document.getElementById('section-trim').style.display = 'none';
-  selectedFile = null;
-  currentJobId = null;
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+function sortCatalog(sortType) {
+  activeCatalogSort = sortType;
+  document.querySelectorAll('.sort-chip').forEach(c => c.classList.remove('active'));
+  document.getElementById(`sort-${sortType}`)?.classList.add('active');
+
+  if (sortType === 'random') {
+    // Pick 3 random
+    selectTopCatalog(3, true);
+    return;
+  }
+
+  // Local sort on currentCatalogItems
+  if (sortType === 'views') {
+    currentCatalogItems.sort((a, b) => (b.views || 0) - (a.views || 0));
+  } else if (sortType === 'series') {
+    const hasEp = currentCatalogItems.filter(x => (x.episode || 0) > 0);
+    const noEp = currentCatalogItems.filter(x => (x.episode || 0) === 0);
+    hasEp.sort((a, b) => (a.episode || 0) - (b.episode || 0));
+    currentCatalogItems = [...hasEp, ...noEp];
+  }
+  renderCatalogGrid(currentCatalogItems);
 }
+
+function renderCatalogGrid(items) {
+  const gridEl = document.getElementById('catalog-items-grid');
+  if (!gridEl) return;
+
+  if (!items.length) {
+    gridEl.innerHTML = '<p style="grid-column: 1/-1; text-align: center; color: var(--text-dim); padding: 30px 0;">No video entries available in this catalog.</p>';
+    return;
+  }
+
+  gridEl.innerHTML = items.map(item => {
+    const isSelected = selectedCatalogItemIds.has(item.video_id);
+    const epBadge = item.episode > 0 ? `<span class="card-badge-ep">Part ${item.episode}</span>` : '';
+    const viewsBadge = item.views > 0 ? `<span class="card-badge-views">🔥 ${item.views_str || item.views}</span>` : '';
+    const durBadge = item.duration_str && item.duration_str !== '0:00' ? `<span class="card-badge-dur">${item.duration_str}</span>` : '';
+    const thumbUrl = item.thumbnail || 'https://images.unsplash.com/photo-1536240478700-b869070f9279?auto=format&fit=crop&w=400&q=80';
+
+    return `
+      <div class="catalog-card ${isSelected ? 'selected' : ''}" onclick="toggleCatalogItem('${item.video_id}')">
+        <div class="catalog-card-thumb-wrap">
+          <img src="${thumbUrl}" class="catalog-card-thumb" loading="lazy" onerror="this.src='https://images.unsplash.com/photo-1536240478700-b869070f9279?auto=format&fit=crop&w=400&q=80'">
+          ${durBadge}
+          ${viewsBadge}
+          ${epBadge}
+          <div class="card-check-box">${isSelected ? '✓' : ''}</div>
+        </div>
+        <div class="catalog-card-info">
+          <div class="catalog-card-title">${item.title}</div>
+          <div class="catalog-card-meta">
+            <span>${item.uploader || 'Creator'}</span>
+            ${item.is_processed ? '<span style="color: #6ee7b7; font-weight: 700;">✓ Ingested</span>' : ''}
+          </div>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function toggleCatalogItem(videoId) {
+  if (selectedCatalogItemIds.has(videoId)) {
+    selectedCatalogItemIds.delete(videoId);
+  } else {
+    selectedCatalogItemIds.add(videoId);
+  }
+  updateSelectedCountLabel();
+  renderCatalogGrid(currentCatalogItems);
+}
+
+function selectAllCatalog(selectAll = true) {
+  if (selectAll) {
+    currentCatalogItems.forEach(item => selectedCatalogItemIds.add(item.video_id));
+  } else {
+    selectedCatalogItemIds.clear();
+  }
+  updateSelectedCountLabel();
+  renderCatalogGrid(currentCatalogItems);
+}
+
+function selectTopCatalog(count = 3, random = false) {
+  selectedCatalogItemIds.clear();
+  let pool = [...currentCatalogItems];
+  if (random) {
+    pool.sort(() => 0.5 - Math.random());
+  }
+  pool.slice(0, count).forEach(item => selectedCatalogItemIds.add(item.video_id));
+  updateSelectedCountLabel();
+  renderCatalogGrid(currentCatalogItems);
+}
+
+function updateSelectedCountLabel() {
+  const lbl = document.getElementById('selected-count-label');
+  if (lbl) lbl.textContent = selectedCatalogItemIds.size;
+}
+
+async function submitCatalogSelection() {
+  if (!selectedCatalogItemIds.size) {
+    alert('Please select at least one video card from the catalog.');
+    return;
+  }
+
+  const selectedItems = currentCatalogItems.filter(item => selectedCatalogItemIds.has(item.video_id));
+  const mode = document.getElementById('cat-mode-select')?.value || 'approval';
+  const cadence = parseInt(document.getElementById('cat-cadence-select')?.value || 0);
+  const preset = document.getElementById('cat-preset-select')?.value || 'quick_transform';
+
+  const btn = document.getElementById('btn-queue-selected');
+  btn.textContent = '⏳ Queuing...';
+
+  try {
+    const res = await apiFetch('/api/monitor/queue_selection', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        source_id: activeCatalogSourceId,
+        items: selectedItems,
+        mode: mode,
+        preset: preset,
+        cadence_per_day: cadence,
+        start_now: true
+      })
+    });
+    const data = await res.json();
+    if (data.ok) {
+      const modeMsg = mode === 'approval' ? 'Mode A: Rendered videos will appear in your Approval Queue' : 'Mode B: Will auto-publish to YouTube';
+      const dripMsg = cadence > 0 ? `staggered at ${cadence} episodes daily` : 'processing immediately';
+      alert(`🎉 Successfully queued ${data.queued} episodes (${dripMsg})!\n\n${modeMsg}.`);
+      closeCatalogModal();
+      loadMonitorData();
+      loadScheduledQueue();
+    } else {
+      alert(`Queuing notice: ${data.error || 'Failed to queue'}`);
+    }
+  } catch (err) {
+    alert(`Queuing error: ${err.message}`);
+  } finally {
+    btn.textContent = `🚀 Queue (${selectedCatalogItemIds.size}) Episodes`;
+  }
+}
+
+// ==================== Cookies Session Management ====================
+
+async function loadCookiesStatus() {
+  const badge = document.getElementById('cookies-status-badge');
+  const infoBox = document.getElementById('cookies-info-box');
+  const platformsEl = document.getElementById('cookies-platforms-list');
+  const sizeEl = document.getElementById('cookies-size-detail');
+  const dateEl = document.getElementById('cookies-date-detail');
+  const dlBtn = document.getElementById('cookies-download-btn');
+  const delBtn = document.getElementById('cookies-delete-btn');
+
+  try {
+    const res = await apiFetch('/api/cookies');
+    if (!res.ok) return;
+    const data = await res.json();
+
+    if (data.loaded) {
+      if (badge) {
+        const platList = data.social_platforms && data.social_platforms.length ? data.social_platforms.join(', ') : `${data.domain_count} domains`;
+        badge.textContent = `🍪 Active (${platList})`;
+        badge.style.background = 'rgba(16,185,129,0.2)';
+        badge.style.color = '#6ee7b7';
+      }
+      if (infoBox) infoBox.style.display = 'block';
+      if (platformsEl) {
+        platformsEl.textContent = data.social_platforms && data.social_platforms.length 
+          ? data.social_platforms.join(' • ') 
+          : `${data.domain_count} authenticated domains`;
+      }
+      if (sizeEl) sizeEl.textContent = `${data.size_kb} KB (${data.lines_count} lines)`;
+      if (dateEl) dateEl.textContent = `Updated: ${data.modified}`;
+      if (dlBtn) dlBtn.style.display = 'inline-flex';
+      if (delBtn) delBtn.style.display = 'inline-flex';
+    } else {
+      if (badge) {
+        badge.textContent = '⚠️ No Cookies';
+        badge.style.background = 'rgba(239,68,68,0.2)';
+        badge.style.color = '#fca5a5';
+      }
+      if (infoBox) infoBox.style.display = 'none';
+      if (dlBtn) dlBtn.style.display = 'none';
+      if (delBtn) delBtn.style.display = 'none';
+    }
+  } catch (err) {
+    console.error('Error loading cookies status:', err);
+  }
+}
+
+function toggleCookiesPasteBox() {
+  const box = document.getElementById('cookies-paste-box');
+  if (box) {
+    box.style.display = box.style.display === 'none' ? 'block' : 'none';
+  }
+}
+
+async function handleCookiesFileUpload(input) {
+  const file = input.files && input.files[0];
+  if (!file) return;
+
+  const formData = new FormData();
+  formData.append('cookies_file', file);
+
+  try {
+    const res = await fetch('/api/cookies', {
+      method: 'POST',
+      body: formData
+    });
+    const data = await res.json();
+    if (res.ok && data.status === 'ok') {
+      const plats = data.info && data.info.social_platforms && data.info.social_platforms.length ? data.info.social_platforms.join(', ') : 'Loaded';
+      alert(`🎉 Session cookies uploaded successfully!\n\nAuthenticated: ${plats}`);
+      loadCookiesStatus();
+    } else {
+      alert(`Upload failed: ${data.error || 'Unknown error'}`);
+    }
+  } catch (err) {
+    alert(`Upload network error: ${err.message}`);
+  } finally {
+    input.value = '';
+  }
+}
+
+async function submitPastedCookies() {
+  const content = document.getElementById('cookies-paste-content')?.value.trim();
+  if (!content) {
+    alert('Please paste the contents of your cookies.txt file.');
+    return;
+  }
+
+  try {
+    const res = await apiFetch('/api/cookies', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: content })
+    });
+    const data = await res.json();
+    if (res.ok && data.status === 'ok') {
+      alert('🎉 Session cookies saved successfully!');
+      document.getElementById('cookies-paste-content').value = '';
+      toggleCookiesPasteBox();
+      loadCookiesStatus();
+    } else {
+      alert(`Failed to save cookies: ${data.error || 'Unknown error'}`);
+    }
+  } catch (err) {
+    alert(`Error: ${err.message}`);
+  }
+}
+
+async function deleteCookiesFile() {
+  if (!confirm('Are you sure you want to remove the uploaded cookies.txt? Cloud scrapers may hit login walls.')) {
+    return;
+  }
+  try {
+    const res = await apiFetch('/api/cookies', { method: 'DELETE' });
+    const data = await res.json();
+    if (res.ok && data.status === 'ok') {
+      alert('Cookies removed.');
+      loadCookiesStatus();
+    } else {
+      alert(`Failed: ${data.error || 'Unknown error'}`);
+    }
+  } catch (err) {
+    alert(`Error: ${err.message}`);
+  }
+}
+

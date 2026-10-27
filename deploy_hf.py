@@ -47,6 +47,7 @@ def deploy(username: str = "", token: str = "", space_name: str = "shorts-studio
         "GEMINI_API_KEY": config.GEMINI_API_KEY,
         "DEFAULT_WATERMARK": config.DEFAULT_WATERMARK,
         "WEBAPP_URL": space_url,
+        "COBALT_API_URL": config.COBALT_API_URL,
         "ALLOWED_USER_IDS": ",".join(str(x) for x in config.ALLOWED_USER_IDS) if config.ALLOWED_USER_IDS else ""
     }
 

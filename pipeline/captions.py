@@ -25,14 +25,27 @@ def _group_words(words: list[Word], chunk_size: int = 3):
     if group:
         yield group
 
-def write_karaoke_ass(words: list[Word], out_ass_path: Path, watermark: str = config.DEFAULT_WATERMARK, time_offset: float = 0.0):
+def write_karaoke_ass(words: list[Word], out_ass_path: Path, watermark: str = config.DEFAULT_WATERMARK, time_offset: float = 0.0, caption_style: str = "frosted_box"):
     """
     Generates an ASS subtitle file formatted specifically for YouTube Shorts:
+    - Supports selectable styles:
+      * 'frosted_box': Sleek semi-transparent dark backing box (masks floating watermarks underneath)
+      * 'solid_box': 100% opaque black pill for complete watermark elimination
+      * 'karaoke_pop': Classic high-contrast glowing outline with no bounding box
     - MarginV: 780 places text in the vertical middle third (100% clear of YouTube UI overlays).
     - Karaoke pop highlight animates the active word in electric yellow.
     - Watermark badge is rendered at the top-center safe zone.
-    - time_offset shifts all timestamps for outro-only hooks.
     """
+    if caption_style == "solid_box":
+        # 100% opaque black box with 20px padding
+        default_style = f"Style: Default,{config.CAPTION_FONT},76,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,3,20,0,2,60,60,780,1"
+    elif caption_style == "karaoke_pop" or caption_style == "classic":
+        # Classic outline without background box
+        default_style = f"Style: Default,{config.CAPTION_FONT},78,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,6,3,2,60,60,780,1"
+    else:
+        # Default: Modern frosted glass backing box (Alex Hormozi / CapCut viral style)
+        default_style = f"Style: Default,{config.CAPTION_FONT},76,&H00FFFFFF,&H000000FF,&H30000000,&H99000000,-1,0,0,0,100,100,0,0,3,16,2,2,60,60,780,1"
+
     header = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: 1080
@@ -41,7 +54,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,{config.CAPTION_FONT},78,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,6,3,2,60,60,780,1
+{default_style}
 Style: Watermark,{config.CAPTION_FONT},36,&H99FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,8,40,40,90,1
 
 [Events]

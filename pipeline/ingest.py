@@ -1,8 +1,8 @@
-"""Source video ingestion, license verification, and timestamp-based downloading."""
 import os
 import re
 import html
 import json
+import time
 import logging
 import urllib.parse
 import urllib.request
@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 import yt_dlp
 from yt_dlp.utils import download_range_func
+import config
 
 logger = logging.getLogger(__name__)
 
@@ -19,8 +20,8 @@ ARCHIVE_OK = [
     (r"creativecommons\.org/licenses/by/", "CC BY"),
     (r"creativecommons\.org/licenses/by-sa/", "CC BY-SA"),
 ]
-COMMONS_OK = re.compile(r"^(public domain|cc0|pd\b|cc[ -]by(?:[ -]sa)?\s*\d)", re.I)
-UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+UA_STR = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+UA = {"User-Agent": UA_STR}
 
 @dataclass
 class SourceInfo:
@@ -133,6 +134,9 @@ def probe_source(url: str) -> SourceInfo:
             'noplaylist': True,
             'http_headers': UA
         }
+        # Attach browser session cookies for platforms that require auth (TikTok, Twitter/X)
+        if config.COOKIES_FILE.exists():
+            ydl_opts['cookiefile'] = str(config.COOKIES_FILE)
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             meta = ydl.extract_info(canonical_url, download=False)
             dur = meta.get("duration") or 0.0
@@ -205,6 +209,9 @@ def download_via_cobalt(url: str, out_raw_path: Path, log_fn=None) -> tuple[bool
         instances.append(config.COBALT_API_URL)
     instances.extend(config.COBALT_INSTANCES)
 
+    if not instances:
+        return False, {}
+
     for instance in instances:
         instance_url = instance.rstrip("/") + "/"
         try:
@@ -214,10 +221,11 @@ def download_via_cobalt(url: str, out_raw_path: Path, log_fn=None) -> tuple[bool
             headers = {
                 "Accept": "application/json",
                 "Content-Type": "application/json",
-                "User-Agent": UA
+                "User-Agent": UA_STR
             }
             if config.COBALT_API_KEY:
                 headers["Authorization"] = f"Bearer {config.COBALT_API_KEY}"
+                headers["Api-Key"] = config.COBALT_API_KEY
 
             body = json.dumps({
                 "url": url,
@@ -240,7 +248,7 @@ def download_via_cobalt(url: str, out_raw_path: Path, log_fn=None) -> tuple[bool
                         if log_fn:
                             log_fn("⚡ Cobalt Turbo stream acquired! Downloading direct MP4...")
                         
-                        dl_req = urllib.request.Request(stream_url, headers={"User-Agent": UA})
+                        dl_req = urllib.request.Request(stream_url, headers={"User-Agent": UA_STR})
                         downloaded_bytes = 0
                         with urllib.request.urlopen(dl_req, timeout=35) as dl_resp, open(out_raw_path, "wb") as f:
                             total_size = int(dl_resp.headers.get("content-length", 0))
@@ -267,6 +275,10 @@ def download_via_cobalt(url: str, out_raw_path: Path, log_fn=None) -> tuple[bool
                                 "description": "",
                                 "tags": ["Shorts", "Viral"]
                             }
+                elif resp.status in (400, 401, 403):
+                    err_data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                    err_code = err_data.get("error", {}).get("code", "unknown")
+                    logger.warning(f"Cobalt instance {instance} rejected request: {err_code}")
         except Exception as e:
             logger.debug(f"Cobalt instance {instance} skipped: {e}")
             continue
@@ -320,6 +332,9 @@ def download_clip(source_url: str, out_dir: Path, start: int = None, end: int = 
                 }
             }
         }
+        # Attach browser session cookies for platforms that require auth (TikTok, Twitter/X)
+        if config.COOKIES_FILE.exists():
+            opts['cookiefile'] = str(config.COOKIES_FILE)
 
         with yt_dlp.YoutubeDL(opts) as ydl:
             if log_fn:

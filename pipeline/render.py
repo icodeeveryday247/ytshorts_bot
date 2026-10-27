@@ -200,7 +200,37 @@ def render_short(job_dir: Path, clip_filename: str, voice_filename: str = None,
         vf_parts.append(f"[{last_v}]{grade_filter}[graded]")
         last_v = "graded"
 
-    # Stage B: Scaled Graphic Watermark Overlay (Optimized for Landscape vs Vertical)
+    # Stage B: Anti-Watermark Defocus Masking & Graphic Branding Overlay
+    # 1. Defocus Masking (Works whether graphic watermark exists or not)
+    if watermark_style in ("wide_torso", "moving_torso", "torso_mask"):
+        # Wide vertical band blur designed specifically to eliminate floating/moving creator watermarks in the torso area
+        blur_y = 440 if is_landscape else 820
+        blur_h = 240 if is_landscape else 440
+        vf_parts.append(
+            f"[{last_v}]split[b_orig][b_crop];"
+            f"[b_crop]crop=iw:{blur_h}:0:{blur_y},scale=iw/4:-1,boxblur=10:2,scale=iw:{blur_h}[b_patch];"
+            f"[b_orig][b_patch]overlay=0:{blur_y}[patched]"
+        )
+        last_v = "patched"
+    elif watermark_style in ("cover", "blur_mask") and watermark_pos in ("top", "middle", "bottom"):
+        if watermark_pos == "top":
+            blur_y = 50 if is_landscape else 130
+            blur_h = 80 if is_landscape else 260
+        elif watermark_pos == "bottom":
+            blur_y = "H-120" if is_landscape else "H-h-420"
+            blur_h = 80 if is_landscape else 120
+        else:
+            blur_y = "(H-160)/2"
+            blur_h = 160
+
+        vf_parts.append(
+            f"[{last_v}]split[b_orig][b_crop];"
+            f"[b_crop]crop=iw:{blur_h}:0:{blur_y},scale=iw/4:-1,boxblur=8:1,scale=iw:{blur_h}[b_patch];"
+            f"[b_orig][b_patch]overlay=0:{blur_y}[patched]"
+        )
+        last_v = "patched"
+
+    # 2. Scaled Graphic Watermark Overlay (if provided)
     if wm_idx is not None:
         if is_landscape:
             wm_scale = "340:-1"
@@ -221,26 +251,6 @@ def render_short(job_dir: Path, clip_filename: str, voice_filename: str = None,
                 "bottom_right": "W-w-40:H-h-400"
             }
         pos_coord = pos_map.get(watermark_pos, pos_map["top"])
-
-        # If cover mode is active (default), blur out the third-party logo zone first!
-        if watermark_style in ("cover", "blur_mask") and watermark_pos in ("top", "middle", "bottom"):
-            if watermark_pos == "top":
-                blur_y = 50 if is_landscape else 130
-                blur_h = 80 if is_landscape else 260
-            elif watermark_pos == "bottom":
-                blur_y = "H-120" if is_landscape else "H-h-420"
-                blur_h = 80 if is_landscape else 120
-            else:
-                blur_y = "(H-120)/2"
-                blur_h = 100
-
-            vf_parts.append(
-                f"[{last_v}]split[b_orig][b_crop];"
-                f"[b_crop]crop=iw:{blur_h}:0:{blur_y},scale=iw/4:-1,boxblur=6:1,scale=iw:{blur_h}[b_patch];"
-                f"[b_orig][b_patch]overlay=0:{blur_y}[patched]"
-            )
-            last_v = "patched"
-
         vf_parts.append(
             f"[{wm_idx}:v]scale={wm_scale},format=rgba,colorchannelmixer=aa=0.96[wm];"
             f"[{last_v}][wm]overlay={pos_coord}[with_wm]"

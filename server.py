@@ -136,7 +136,8 @@ async def execute_pipeline(job_id: str, preset_key: str, start: int, end: int, n
                            color_grade: str = "capcut_viral", watermark_pos: str = "top",
                            video_format: str = "short", framing: str = "blur",
                            audio_mode: str = "outro_hook",
-                           watermark_style: str = "cover",
+                           watermark_style: str = "wide_torso",
+                           caption_style: str = "frosted_box",
                            telegram_user_id: int = None):
     """Executes the complete video generation pipeline (Shorts or Long-Form up to 60 mins)."""
     job = JOBS.get(job_id)
@@ -233,7 +234,7 @@ async def execute_pipeline(job_id: str, preset_key: str, start: int, end: int, n
             job["step"] = "tts_skipped"
             voice_file = None
             ass_path = job_dir / "watermark.ass"
-            captions.write_karaoke_ass([], ass_path, watermark=watermark or config.DEFAULT_WATERMARK)
+            captions.write_karaoke_ass([], ass_path, watermark=watermark or config.DEFAULT_WATERMARK, caption_style=caption_style)
             ass_file = "watermark.ass"
             voice_delay_sec = 0.0
             log_event(job_id, "Original audio mode: skipping AI voiceover.")
@@ -259,7 +260,7 @@ async def execute_pipeline(job_id: str, preset_key: str, start: int, end: int, n
             voice_dur = voice_info.get("duration", 3.2)
             voice_delay_sec = max(0.0, effective_dur - voice_dur - 0.3)
 
-            captions.write_karaoke_ass(words, ass_path, watermark=watermark or config.DEFAULT_WATERMARK, time_offset=voice_delay_sec)
+            captions.write_karaoke_ass(words, ass_path, watermark=watermark or config.DEFAULT_WATERMARK, time_offset=voice_delay_sec, caption_style=caption_style)
             voice_file = "voice.mp3"
             ass_file = "cap.ass"
             log_event(job_id, f"Outro voiceover synthesized: duration={voice_dur:.1f}s, offset={voice_delay_sec:.1f}s")
@@ -273,7 +274,7 @@ async def execute_pipeline(job_id: str, preset_key: str, start: int, end: int, n
             narration_text = (script_data.get("narration") if script_data else "") or "Enjoy this incredible scene."
             log_event(job_id, f"Synthesizing full voiceover with {voice}...")
             words = await tts.synthesize_voiceover(narration_text, voice, voice_path)
-            captions.write_karaoke_ass(words, ass_path, watermark=watermark or config.DEFAULT_WATERMARK, time_offset=0.0)
+            captions.write_karaoke_ass(words, ass_path, watermark=watermark or config.DEFAULT_WATERMARK, time_offset=0.0, caption_style=caption_style)
             voice_file = "voice.mp3"
             ass_file = "cap.ass"
             voice_delay_sec = 0.0
@@ -320,12 +321,44 @@ async def execute_pipeline(job_id: str, preset_key: str, start: int, end: int, n
         job["video_url"] = f"/api/video/{job_id}"
         log_event(job_id, f"Render finished successfully! Output size: {out_path.stat().st_size / (1024*1024):.1f} MB")
 
-        # Archive video note into Obsidian Content Vault
+        # Archive video note into Obsidian Content Vault (status is queued until uploaded to YouTube)
         try:
             from pipeline import obsidian_sync
-            obsidian_sync.save_short_to_obsidian(job, status="published")
+            obsidian_sync.save_short_to_obsidian(job, status="queued", identifier=job_id)
         except Exception as obs_err:
             logger.debug(f"Obsidian sync notice: {obs_err}")
+
+        # Auto-publish to YouTube if requested
+        if job.get("auto_upload"):
+            log_event(job_id, "Auto-publish active: Uploading rendered video to YouTube Shorts...")
+            try:
+                from pipeline import upload, db, obsidian_sync
+                privacy = db.get_setting("youtube_privacy", config.YOUTUBE_PRIVACY or "private")
+                up_res = await asyncio.to_thread(
+                    upload.upload_short,
+                    video_path=out_path,
+                    title=job.get("title", "Viral Short #Shorts"),
+                    description=job.get("description", "#Shorts #Viral"),
+                    tags=job.get("hashtags", ["Shorts", "Viral"]),
+                    privacy=privacy
+                )
+                if up_res.get("status") == "success":
+                    job["youtube_url"] = up_res.get("video_url")
+                    log_event(job_id, f"Auto-published successfully: {up_res.get('video_url')}")
+                    obsidian_sync.promote_short_to_published(
+                        identifier=job_id,
+                        title=job.get("title"),
+                        video_meta={
+                            "title": job.get("title"),
+                            "youtube_url": up_res.get("video_url"),
+                            "description": job.get("description"),
+                            "hashtags": job.get("hashtags")
+                        }
+                    )
+                else:
+                    log_event(job_id, f"Auto-publish notice: {up_res.get('message')}", level="WARNING")
+            except Exception as up_err:
+                log_event(job_id, f"Auto-publish error: {up_err}", level="WARNING")
 
         # Deliver directly to user in Telegram if user ID is known
         if telegram_user_id and config.TELEGRAM_BOT_TOKEN:
@@ -350,11 +383,47 @@ async def execute_pipeline(job_id: str, preset_key: str, start: int, end: int, n
             except Exception as e:
                 log_event(job_id, f"Notice: Could not deliver video to Telegram user {telegram_user_id}: {e}", level="WARNING")
 
+        # Dispatch Webhook Callback & n8n event
+        callback_payload = {
+            "status": "success",
+            "job_id": job_id,
+            "video_url": f"{config.WEBAPP_URL}/api/video/{job_id}" if config.WEBAPP_URL else f"/api/video/{job_id}",
+            "youtube_url": job.get("youtube_url", ""),
+            "title": job.get("title"),
+            "narration": job.get("narration"),
+            "description": job.get("description"),
+            "hashtags": job.get("hashtags", [])
+        }
+        callback_url = job.get("callback_url")
+        if callback_url:
+            try:
+                from pipeline import n8n_client
+                asyncio.create_task(n8n_client.send_callback(callback_url, callback_payload))
+            except Exception as cb_err:
+                logger.debug(f"Webhook callback trigger notice: {cb_err}")
+
+        try:
+            from pipeline import n8n_client
+            asyncio.create_task(n8n_client.dispatch_event("video.rendered", callback_payload))
+        except Exception:
+            pass
+
     except Exception as e:
         log_event(job_id, f"Pipeline Error: {e}", level="ERROR")
         logger.exception(f"Job {job_id} pipeline execution failed: {e}")
         job["status"] = "error"
         job["error"] = str(e)
+        callback_url = job.get("callback_url")
+        if callback_url:
+            try:
+                from pipeline import n8n_client
+                asyncio.create_task(n8n_client.send_callback(callback_url, {
+                    "status": "error",
+                    "job_id": job_id,
+                    "error": str(e)
+                }))
+            except Exception:
+                pass
 
 async def handle_process(request: web.Request) -> web.Response:
     """Triggers pipeline processing for an active job."""
@@ -373,7 +442,8 @@ async def handle_process(request: web.Request) -> web.Response:
     video_format = data.get("video_format", "short")
     framing = data.get("framing", "blur")
     audio_mode = data.get("audio_mode", "outro_hook")
-    watermark_style = data.get("watermark_style", "cover")
+    watermark_style = data.get("watermark_style", "wide_torso")
+    caption_style = data.get("caption_style", "frosted_box")
     telegram_user_id = data.get("telegram_user_id")
     is_full = data.get("is_full", False)
 
@@ -395,6 +465,7 @@ async def handle_process(request: web.Request) -> web.Response:
         framing=framing,
         audio_mode=audio_mode,
         watermark_style=watermark_style,
+        caption_style=caption_style,
         telegram_user_id=telegram_user_id
     ))
     return web.json_response({"status": "processing", "job_id": job_id})
@@ -463,14 +534,143 @@ async def handle_youtube_upload(request: web.Request) -> web.Response:
     if not job or "output_video" not in job:
         return web.json_response({"status": "error", "message": "Video not ready"}, status=400)
 
+    from pipeline import db
+    privacy = db.get_setting("youtube_privacy", config.YOUTUBE_PRIVACY or "private")
+
     res = await asyncio.to_thread(
         upload.upload_short,
         video_path=job["output_video"],
         title=job.get("title", "Viral Short #Shorts"),
         description=job.get("description", "#Shorts #Viral"),
-        tags=job.get("hashtags", ["Shorts", "Viral"])
+        tags=job.get("hashtags", ["Shorts", "Viral"]),
+        privacy=privacy
     )
+
+    if res.get("status") == "success":
+        job["youtube_url"] = res.get("video_url")
+        # Promote Obsidian note to Published
+        try:
+            from pipeline import obsidian_sync
+            obsidian_sync.promote_short_to_published(
+                identifier=job_id,
+                title=job.get("title"),
+                video_meta={
+                    "title": job.get("title"),
+                    "youtube_url": res.get("video_url"),
+                    "description": job.get("description"),
+                    "hashtags": job.get("hashtags", [])
+                }
+            )
+        except Exception as obs_e:
+            logger.debug(f"Obsidian sync notice: {obs_e}")
+
+        # Dispatch n8n event for multi-platform distribution
+        try:
+            from pipeline import n8n_client
+            asyncio.create_task(n8n_client.dispatch_event("video.published", {
+                "job_id": job_id,
+                "title": job.get("title"),
+                "youtube_url": res.get("video_url"),
+                "privacy": res.get("privacy", privacy)
+            }))
+        except Exception:
+            pass
+
     return web.json_response(res)
+
+# ==================== Cookies & Session Auth Endpoints ====================
+
+def _parse_cookies_info():
+    if not config.COOKIES_FILE.exists():
+        return {"loaded": False}
+    try:
+        stat = config.COOKIES_FILE.stat()
+        text = config.COOKIES_FILE.read_text(encoding="utf-8", errors="ignore")
+        lines = text.splitlines()
+        domains = set()
+        for l in lines:
+            l = l.strip()
+            if l and not l.startswith("#"):
+                parts = l.split("\t")
+                if parts and parts[0]:
+                    domains.add(parts[0])
+            elif l.startswith("#HttpOnly_"):
+                parts = l[10:].split("\t")
+                if parts and parts[0]:
+                    domains.add(parts[0])
+
+        social_found = []
+        for d in domains:
+            dl = d.lower()
+            if "tiktok" in dl and "TikTok" not in social_found:
+                social_found.append("TikTok")
+            elif ("twitter" in dl or "x.com" in dl) and "Twitter/X" not in social_found:
+                social_found.append("Twitter/X")
+            elif "instagram" in dl and "Instagram" not in social_found:
+                social_found.append("Instagram")
+            elif "youtube" in dl and "YouTube" not in social_found:
+                social_found.append("YouTube")
+
+        return {
+            "loaded": True,
+            "size_bytes": stat.st_size,
+            "size_kb": round(stat.st_size / 1024, 1),
+            "lines_count": len(lines),
+            "domain_count": len(domains),
+            "social_platforms": social_found,
+            "modified": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(stat.st_mtime))
+        }
+    except Exception as e:
+        logger.error(f"Error parsing cookies: {e}")
+        return {"loaded": True, "error": str(e)}
+
+async def handle_cookies_get(request: web.Request) -> web.Response:
+    return web.json_response(_parse_cookies_info())
+
+async def handle_cookies_post(request: web.Request) -> web.Response:
+    content = ""
+    if request.content_type.startswith("multipart/form-data"):
+        reader = await request.multipart()
+        field = await reader.next()
+        if field and field.name in ["file", "cookies_file"]:
+            raw_bytes = await field.read()
+            content = raw_bytes.decode("utf-8", errors="ignore")
+    else:
+        try:
+            data = await request.json()
+            content = data.get("content", "")
+        except Exception:
+            raw = await request.read()
+            content = raw.decode("utf-8", errors="ignore")
+
+    content = content.strip()
+    if not content:
+        return web.json_response({"error": "Empty cookies file or content"}, status=400)
+
+    try:
+        config.COOKIES_FILE.parent.mkdir(parents=True, exist_ok=True)
+        config.COOKIES_FILE.write_text(content, encoding="utf-8")
+        info = _parse_cookies_info()
+        logger.info(f"🍪 Saved cookies.txt ({info.get('lines_count', 0)} lines, platforms: {info.get('social_platforms')})")
+        return web.json_response({"status": "ok", "message": "Cookies saved successfully", "info": info})
+    except Exception as e:
+        logger.error(f"Failed to save cookies.txt: {e}")
+        return web.json_response({"error": f"Failed to save cookies: {str(e)}"}, status=500)
+
+async def handle_cookies_delete(request: web.Request) -> web.Response:
+    if config.COOKIES_FILE.exists():
+        try:
+            config.COOKIES_FILE.unlink(missing_ok=True)
+            logger.info("🍪 Removed cookies.txt")
+            return web.json_response({"status": "ok", "message": "cookies.txt removed"})
+        except Exception as e:
+            return web.json_response({"error": str(e)}, status=500)
+    return web.json_response({"status": "ok", "message": "No cookies file present"})
+
+async def handle_cookies_download(request: web.Request) -> web.Response:
+    if not config.COOKIES_FILE.exists():
+        return web.Response(text="No cookies file uploaded", status=404)
+    return web.FileResponse(config.COOKIES_FILE, headers={"Content-Disposition": 'attachment; filename="cookies.txt"'})
 
 # ==================== Social Monitor & Approval Endpoints ====================
 
@@ -497,9 +697,16 @@ async def handle_monitor_sources_post(request: web.Request) -> web.Response:
     name = data.get("name")
     preset = data.get("preset", "quick_transform")
     mode_override = data.get("mode_override")
+    cadence_per_day = int(data.get("cadence_per_day", 0))
+    sort_preference = data.get("sort_preference", "recent")
+    playlist_group = data.get("playlist_group", "").strip()
     if not target:
         return web.json_response({"error": "handle_or_url is required"}, status=400)
-    sid = db.add_source(platform, target, name=name, preset=preset, mode_override=mode_override)
+    sid = db.add_source(
+        platform, target, name=name, preset=preset,
+        mode_override=mode_override, cadence_per_day=cadence_per_day,
+        sort_preference=sort_preference, playlist_group=playlist_group
+    )
     return web.json_response({"status": "ok", "source": db.get_source(sid)})
 
 async def handle_monitor_source_delete(request: web.Request) -> web.Response:
@@ -538,15 +745,47 @@ async def handle_monitor_approve(request: web.Request) -> web.Response:
     if not video_path_str or not Path(video_path_str).exists():
         return web.json_response({"error": "Rendered video file missing or expired"}, status=400)
     
+    privacy = db.get_setting("youtube_privacy", config.YOUTUBE_PRIVACY or "private")
     res = await asyncio.to_thread(
         upload.upload_short,
         video_path=Path(video_path_str),
         title=post["seo_title"],
         description=post["seo_desc"],
-        tags=post.get("seo_tags") or ["Shorts", "Viral"]
+        tags=post.get("seo_tags") or ["Shorts", "Viral"],
+        privacy=privacy
     )
     if res.get("status") == "success":
         db.update_post(post_id, status="posted", youtube_video_id=res.get("video_id"), youtube_url=res.get("video_url"))
+        # Promote Obsidian note from Queue to Published
+        try:
+            from pipeline import obsidian_sync
+            obsidian_sync.promote_short_to_published(
+                identifier=f"post_{post_id}",
+                title=post.get("seo_title") or post.get("title"),
+                video_meta={
+                    "title": post["seo_title"],
+                    "youtube_url": res.get("video_url"),
+                    "source_url": post.get("source_url"),
+                    "description": post["seo_desc"],
+                    "hashtags": post.get("seo_tags") or []
+                }
+            )
+        except Exception as obs_e:
+            logger.debug(f"Obsidian sync notice: {obs_e}")
+
+        # Dispatch n8n event
+        try:
+            from pipeline import n8n_client
+            asyncio.create_task(n8n_client.dispatch_event("video.published", {
+                "post_id": post_id,
+                "title": post["seo_title"],
+                "youtube_url": res.get("video_url"),
+                "source_url": post.get("source_url"),
+                "privacy": res.get("privacy", privacy)
+            }))
+        except Exception:
+            pass
+
     return web.json_response(res)
 
 async def handle_monitor_discard(request: web.Request) -> web.Response:
@@ -561,7 +800,106 @@ async def handle_monitor_discard(request: web.Request) -> web.Response:
             Path(post["rendered_video_path"]).unlink(missing_ok=True)
         except Exception:
             pass
+
+    # Move Obsidian note to Discarded
+    try:
+        from pipeline import obsidian_sync
+        obsidian_sync.discard_short_note(
+            identifier=f"post_{post_id}",
+            title=post.get("seo_title") or (post.get("title") if post else "")
+        )
+    except Exception as obs_e:
+        logger.debug(f"Obsidian discard notice: {obs_e}")
+
+    # Dispatch n8n event
+    try:
+        from pipeline import n8n_client
+        asyncio.create_task(n8n_client.dispatch_event("post.discarded", {
+            "post_id": post_id,
+            "title": post.get("seo_title") if post else ""
+        }))
+    except Exception:
+        pass
+
     return web.json_response({"status": "ok"})
+
+async def handle_monitor_inspect(request: web.Request) -> web.Response:
+    """Inspects a social channel, series, or playlist catalog."""
+    from pipeline import watcher
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    url = data.get("url", "").strip() or request.query.get("url", "").strip()
+    if not url:
+        return web.json_response({"error": "url is required"}, status=400)
+    limit = int(data.get("limit", 30))
+    sort_by = data.get("sort_by", "recent")
+    catalog = await asyncio.to_thread(watcher.inspect_source_catalog, url, limit=limit, sort_by=sort_by)
+    return web.json_response(catalog)
+
+async def handle_monitor_queue_selection(request: web.Request) -> web.Response:
+    """Queues selected catalog items for approval or autopilot with cadence drip."""
+    from pipeline import watcher
+    data = await request.json()
+    items = data.get("items", [])
+    if not items:
+        return web.json_response({"error": "items list is required"}, status=400)
+    source_id = int(data.get("source_id", 0))
+    mode = data.get("mode", "approval")
+    preset = data.get("preset", "quick_transform")
+    cadence_per_day = int(data.get("cadence_per_day", 0))
+    start_now = bool(data.get("start_now", True))
+    
+    res = await watcher.queue_catalog_items(
+        source_id=source_id,
+        items=items,
+        mode=mode,
+        preset=preset,
+        cadence_per_day=cadence_per_day,
+        start_now=start_now
+    )
+    return web.json_response(res)
+
+async def handle_monitor_source_cadence(request: web.Request) -> web.Response:
+    """Updates drip cadence and sorting preference for a monitored source."""
+    from pipeline import db
+    sid = int(request.match_info["id"])
+    data = await request.json()
+    cadence = int(data.get("cadence_per_day", 0))
+    sort_pref = data.get("sort_preference")
+    group = data.get("playlist_group")
+    ok = db.update_source_cadence(sid, cadence, sort_preference=sort_pref, playlist_group=group)
+    return web.json_response({"status": "ok" if ok else "error", "source": db.get_source(sid)})
+
+async def handle_monitor_scheduled_get(request: web.Request) -> web.Response:
+    """Lists scheduled drip posts in the queue."""
+    from pipeline import db
+    sid = request.query.get("source_id")
+    source_id = int(sid) if sid and sid.isdigit() else None
+    return web.json_response(db.get_scheduled_queue(source_id=source_id))
+
+async def handle_monitor_scheduled_delete(request: web.Request) -> web.Response:
+    """Cancels a scheduled drip post."""
+    from pipeline import db
+    qid = int(request.match_info["id"])
+    ok = db.delete_scheduled_item(qid)
+    return web.json_response({"status": "ok" if ok else "error"})
+
+async def handle_monitor_post_update(request: web.Request) -> web.Response:
+    """Updates SEO metadata for a post awaiting approval."""
+    from pipeline import db
+    post_id = int(request.match_info["id"])
+    data = await request.json()
+    updates = {}
+    if "seo_title" in data:
+        updates["seo_title"] = data["seo_title"].strip()
+    if "seo_desc" in data:
+        updates["seo_desc"] = data["seo_desc"].strip()
+    if "seo_tags" in data:
+        updates["seo_tags"] = data["seo_tags"]
+    db.update_post(post_id, **updates)
+    return web.json_response({"status": "ok", "post": db.get_post(post_id)})
 
 async def cleanup_old_jobs():
     """Background task to remove temp work directories older than TTL."""
@@ -616,6 +954,24 @@ async def handle_webhook_ingest(request: web.Request) -> web.Response:
     color_grade = data.get("color_grade", "capcut_viral")
     audio_mode = data.get("audio_mode", "outro_hook")
     watermark = data.get("watermark", config.DEFAULT_WATERMARK)
+    callback_url = data.get("callback_url", "").strip()
+    auto_upload = bool(data.get("auto_upload", False))
+    tg_user = data.get("telegram_user_id")
+    telegram_user_id = int(tg_user) if tg_user and str(tg_user).isdigit() else None
+    video_format = data.get("video_format", "short")
+    framing = data.get("framing", "blur")
+    outro_cta = data.get("outro_cta", "comment_for_title")
+
+    watermark_style = data.get("watermark_style", "wide_torso")
+    caption_style = data.get("caption_style", "frosted_box")
+    episode = int(data.get("episode", 0))
+    series_name = data.get("series_name", "").strip()
+    custom_title = data.get("title", "").strip() or data.get("custom_movie_title", "").strip()
+    if episode > 0:
+        ep_prefix = f"Part {episode} - " if not custom_title.lower().startswith("part") else ""
+        custom_title = f"{ep_prefix}{custom_title}" if custom_title else f"Part {episode}"
+    if series_name and not custom_title:
+        custom_title = series_name
 
     JOBS[job_id] = {
         "id": job_id,
@@ -624,7 +980,11 @@ async def handle_webhook_ingest(request: web.Request) -> web.Response:
         "created_at": time.time(),
         "url": url,
         "job_dir": job_dir,
-        "source_type": "url"
+        "source_type": "url",
+        "callback_url": callback_url,
+        "auto_upload": auto_upload,
+        "episode": episode,
+        "series_name": series_name
     }
 
     asyncio.create_task(execute_pipeline(
@@ -632,16 +992,26 @@ async def handle_webhook_ingest(request: web.Request) -> web.Response:
         preset_key=preset,
         start=data.get("start", 0),
         end=data.get("end", 60),
-        note=data.get("note", "n8n auto trigger"),
+        note=data.get("note", f"n8n trigger: {series_name or 'viral radar'}"),
         watermark=watermark,
+        custom_movie_title=custom_title,
         color_grade=color_grade,
-        audio_mode=audio_mode
+        audio_mode=audio_mode,
+        video_format=video_format,
+        framing=framing,
+        outro_cta=outro_cta,
+        watermark_style=watermark_style,
+        caption_style=caption_style,
+        telegram_user_id=telegram_user_id
     ))
 
     return web.json_response({
         "status": "accepted",
         "job_id": job_id,
         "poll_url": f"/api/status/{job_id}",
+        "video_url": f"/api/video/{job_id}",
+        "callback_configured": bool(callback_url),
+        "auto_upload": auto_upload,
         "message": "Job initiated successfully via n8n"
     })
 
@@ -670,11 +1040,23 @@ def create_app() -> web.Application:
     app.router.add_post("/api/monitor/sources", handle_monitor_sources_post)
     app.router.add_delete("/api/monitor/sources/{id}", handle_monitor_source_delete)
     app.router.add_post("/api/monitor/sources/{id}/toggle", handle_monitor_source_toggle)
+    app.router.add_post("/api/monitor/sources/{id}/cadence", handle_monitor_source_cadence)
+    app.router.add_post("/api/monitor/inspect", handle_monitor_inspect)
+    app.router.add_post("/api/monitor/queue_selection", handle_monitor_queue_selection)
+    app.router.add_get("/api/monitor/scheduled", handle_monitor_scheduled_get)
+    app.router.add_delete("/api/monitor/scheduled/{id}", handle_monitor_scheduled_delete)
     app.router.add_post("/api/monitor/check_now", handle_monitor_check_now)
     app.router.add_get("/api/monitor/pending", handle_monitor_pending)
     app.router.add_get("/api/monitor/posts", handle_monitor_posts)
+    app.router.add_post("/api/monitor/posts/{id}/update", handle_monitor_post_update)
     app.router.add_post("/api/monitor/approve/{id}", handle_monitor_approve)
     app.router.add_post("/api/monitor/discard/{id}", handle_monitor_discard)
+
+    # Cookies & Session Auth API
+    app.router.add_get("/api/cookies", handle_cookies_get)
+    app.router.add_post("/api/cookies", handle_cookies_post)
+    app.router.add_delete("/api/cookies", handle_cookies_delete)
+    app.router.add_get("/api/cookies/download", handle_cookies_download)
 
     app.router.add_static("/", config.WEBAPP_DIR)
     return app

@@ -21,13 +21,8 @@ WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "shorts_studio_secure_key_2026")
 # Cobalt Turbo Downloader
 COBALT_API_URL = os.getenv("COBALT_API_URL", "").rstrip("/")
 COBALT_API_KEY = os.getenv("COBALT_API_KEY", "")
-COBALT_INSTANCES = [
-    "https://cobalt.api.scot",
-    "https://dl.khannas.in",
-    "https://cobalt.kwiatekm.tokyo",
-    "https://cobalt.xy24.org"
-]
-COBALT_TIMEOUT = 8
+COBALT_INSTANCES = [x.strip() for x in os.getenv("COBALT_INSTANCES", "").split(",") if x.strip()]
+COBALT_TIMEOUT = int(os.getenv("COBALT_TIMEOUT", "6"))
 
 # Telegram & Gemini Credentials
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
@@ -39,6 +34,9 @@ ALLOWED_USER_IDS = {int(x) for x in os.getenv("ALLOWED_USER_IDS", "").split(",")
 YOUTUBE_CLIENT_SECRET_FILE = Path(os.getenv("YOUTUBE_CLIENT_SECRET_FILE", str(BASE_DIR / "client_secret.json")))
 YOUTUBE_TOKEN_FILE = BASE_DIR / "youtube_token.json"
 YOUTUBE_PRIVACY = os.getenv("YOUTUBE_PRIVACY", "private")  # Default to private for safe review & quota compliance
+
+# Session Cookies for TikTok, Twitter/X, Instagram (Netscape cookies.txt format)
+COOKIES_FILE = BASE_DIR / "cookies.txt"
 
 if os.getenv("YOUTUBE_TOKEN_JSON") and not YOUTUBE_TOKEN_FILE.exists():
     try:
@@ -62,6 +60,12 @@ WEBAPP_HOST = os.getenv("WEBAPP_HOST", "0.0.0.0")
 WEBAPP_PORT = int(os.getenv("PORT", os.getenv("WEBAPP_PORT", "8080")))
 WEBAPP_URL = os.getenv("WEBAPP_URL", os.getenv("RENDER_EXTERNAL_URL", "")).rstrip("/")  # Fallback to Render URL
 MAX_UPLOAD_SIZE = 500 * 1024 * 1024  # 500 MB upload limit for Mini App (solves Telegram 20MB bot limit!)
+
+# n8n Automation Engine & Webhooks
+N8N_URL = os.getenv("N8N_URL", "").rstrip("/")
+N8N_WEBHOOK_URL = os.getenv("N8N_WEBHOOK_URL", "").strip()
+N8N_API_KEY = os.getenv("N8N_API_KEY", "")
+WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "")
 
 # Video Specifications
 TARGET_WIDTH = 1080

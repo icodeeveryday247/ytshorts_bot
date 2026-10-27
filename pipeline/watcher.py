@@ -17,30 +17,86 @@ logger = logging.getLogger(__name__)
 # User-Agent for social scraping
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
-def extract_latest_posts(target_url: str, limit: int = 3) -> list[dict]:
+def detect_episode_and_series(title: str) -> tuple[int, str]:
     """
-    Scrapes the latest video entries from a channel or user profile without downloading video files.
-    Returns list of dicts: [{'video_id': ..., 'url': ..., 'title': ..., 'uploader': ...}]
+    Detects episode/part number and cleans series name from title.
+    Examples:
+      'The Dark Knight Part 2' -> (2, 'The Dark Knight')
+      'Anime Recaps Ep 05' -> (5, 'Anime Recaps')
+      'Viral Clip #12' -> (12, 'Viral Clip')
     """
+    if not title:
+        return 0, ""
+    
+    patterns = [
+        r'(?i)\b(?:part|pt|episode|ep)\.?\s*([0-9]+)\b',
+        r'(?i)(?:^|\s)#\s*([0-9]+)\b',
+        r'(?i)\b(?:e|ep|p)([0-9]{1,3})\b'
+    ]
+    
+    ep_num = 0
+    clean_title = title
+    for pat in patterns:
+        m = re.search(pat, title)
+        if m:
+            try:
+                ep_num = int(m.group(1))
+                clean_title = re.sub(pat, '', title).strip(' -:|')
+                break
+            except Exception:
+                pass
+                
+    return ep_num, clean_title
+
+def format_view_count(views: int) -> str:
+    if not views:
+        return "0"
+    if views >= 1_000_000:
+        return f"{views / 1_000_000:.1f}M"
+    if views >= 1_000:
+        return f"{views / 1_000:.1f}K"
+    return str(views)
+
+def format_duration(seconds: float) -> str:
+    if not seconds:
+        return "0:00"
+    m = int(seconds // 60)
+    s = int(seconds % 60)
+    return f"{m}:{s:02d}"
+
+def inspect_source_catalog(target_url: str, limit: int = 30, sort_by: str = "recent") -> dict:
+    """
+    Scrapes full video catalog with thumbnails, view counts, and episode/series detection.
+    Supports sort_by: 'recent', 'views', 'series', 'random'.
+    """
+    import random
+    plat, norm_url = db.normalize_platform_url("auto", target_url)
+    
+    # Extract more items to allow sorting/filtering
+    fetch_count = max(limit * 2, 50)
     ydl_opts = {
         'quiet': True,
         'no_warnings': True,
         'extract_flat': 'in_playlist',
-        'playlist_items': f'1-{limit}',
+        'playlist_items': f'1-{fetch_count}',
         'skip_download': True,
-        'socket_timeout': 25,
+        'socket_timeout': 30,
         'http_headers': {'User-Agent': UA}
     }
+    
+    if config.COOKIES_FILE.exists():
+        ydl_opts['cookiefile'] = str(config.COOKIES_FILE)
 
     results = []
+    channel_title = norm_url
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(target_url, download=False)
+            info = ydl.extract_info(norm_url, download=False)
             if not info:
-                return []
+                return {"ok": False, "error": "No media found at URL", "items": []}
 
+            channel_title = info.get('title') or info.get('uploader') or norm_url
             entries = info.get('entries') or []
-            # In case the URL was a single video instead of a playlist/channel
             if not entries and info.get('id'):
                 entries = [info]
 
@@ -51,32 +107,78 @@ def extract_latest_posts(target_url: str, limit: int = 3) -> list[dict]:
                 if not v_id:
                     continue
 
+                raw_title = entry.get('title') or "Untitled Video"
                 v_url = entry.get('url') or ''
                 if v_url and not (v_url.startswith('http://') or v_url.startswith('https://')):
-                    # If relative URL, reconstruct from host
-                    if 'tiktok.com' in target_url:
+                    if 'tiktok.com' in norm_url:
                         v_url = f"https://www.tiktok.com/@{entry.get('uploader') or 'user'}/video/{v_id}"
-                    elif 'youtube.com' in target_url or 'youtu.be' in target_url:
+                    elif 'youtube.com' in norm_url or 'youtu.be' in norm_url:
                         v_url = f"https://www.youtube.com/shorts/{v_id}"
                     else:
                         v_url = f"https://{v_url.lstrip('/')}"
                 elif not v_url:
-                    if 'youtube.com' in target_url:
+                    if 'youtube.com' in norm_url:
                         v_url = f"https://www.youtube.com/shorts/{v_id}"
                     else:
-                        v_url = target_url
+                        v_url = norm_url
+
+                # Best thumbnail extraction
+                thumb = entry.get('thumbnail') or ''
+                if not thumb and entry.get('thumbnails'):
+                    thumb = entry['thumbnails'][-1].get('url', '')
+
+                ep_num, series_name = detect_episode_and_series(raw_title)
+                views = entry.get('view_count') or 0
+                dur = entry.get('duration') or 0
+                uploader = entry.get('uploader') or info.get('uploader') or "Original Creator"
 
                 results.append({
                     'video_id': v_id,
                     'url': v_url,
-                    'title': entry.get('title') or "Trending Video",
-                    'uploader': entry.get('uploader') or info.get('uploader') or "Original Creator"
+                    'title': raw_title,
+                    'uploader': uploader,
+                    'thumbnail': thumb,
+                    'views': views,
+                    'views_str': format_view_count(views),
+                    'duration': dur,
+                    'duration_str': format_duration(dur),
+                    'episode': ep_num,
+                    'series_name': series_name or raw_title,
+                    'is_processed': db.is_post_processed(plat, v_id)
                 })
 
     except Exception as e:
-        logger.warning(f"Error fetching latest posts from {target_url}: {e}")
+        logger.error(f"Error inspecting catalog from {norm_url}: {e}")
+        return {"ok": False, "error": str(e), "items": []}
 
-    return results
+    # Sorting options
+    if sort_by == "views":
+        results.sort(key=lambda x: x.get('views', 0), reverse=True)
+    elif sort_by == "series":
+        # Group with episodes first, sorted ascending
+        has_ep = [x for x in results if x.get('episode', 0) > 0]
+        no_ep = [x for x in results if x.get('episode', 0) == 0]
+        has_ep.sort(key=lambda x: x.get('episode', 0))
+        results = has_ep + no_ep
+    elif sort_by == "random":
+        random.shuffle(results)
+    # default 'recent' retains original order
+
+    return {
+        "ok": True,
+        "platform": plat,
+        "channel_title": channel_title,
+        "total": len(results),
+        "items": results[:limit]
+    }
+
+def extract_latest_posts(target_url: str, limit: int = 3) -> list[dict]:
+    """
+    Scrapes the latest video entries from a channel or user profile without downloading video files.
+    Returns list of dicts: [{'video_id': ..., 'url': ..., 'title': ..., 'uploader': ...}]
+    """
+    catalog = inspect_source_catalog(target_url, limit=limit, sort_by="recent")
+    return catalog.get("items", [])
 
 async def process_detected_post(source: dict, post_meta: dict, bot_app=None) -> dict:
     """
@@ -101,7 +203,11 @@ async def process_detected_post(source: dict, post_meta: dict, bot_app=None) -> 
         source_url=source_url,
         title=raw_title,
         uploader=uploader,
-        job_dir=str(job_dir)
+        job_dir=str(job_dir),
+        thumbnail=post_meta.get("thumbnail"),
+        episode=post_meta.get("episode", 0),
+        series_name=post_meta.get("series_name"),
+        view_count=post_meta.get("views", 0)
     )
 
     try:
@@ -147,7 +253,7 @@ async def process_detected_post(source: dict, post_meta: dict, bot_app=None) -> 
             ass_path = job_dir / "cap.ass"
             
             words = await tts.synthesize_voiceover(script_data["narration"], voice, voice_path)
-            captions.write_karaoke_ass(words, ass_path, watermark=config.DEFAULT_WATERMARK, time_offset=0.0)
+            captions.write_karaoke_ass(words, ass_path, watermark=config.DEFAULT_WATERMARK, time_offset=0.0, caption_style="frosted_box")
             voice_file = "voice.mp3"
             ass_file = "cap.ass"
             chosen_audio_mode = "full_ai"
@@ -169,7 +275,7 @@ async def process_detected_post(source: dict, post_meta: dict, bot_app=None) -> 
             )
             seo_tags = ["Shorts", "Viral", "Trending", platform_name.replace(" ", "")]
             ass_path = job_dir / "watermark.ass"
-            captions.write_karaoke_ass([], ass_path, watermark=config.DEFAULT_WATERMARK)
+            captions.write_karaoke_ass([], ass_path, watermark=config.DEFAULT_WATERMARK, caption_style="frosted_box")
             voice_file = None
             ass_file = "watermark.ass"
 
@@ -188,7 +294,7 @@ async def process_detected_post(source: dict, post_meta: dict, bot_app=None) -> 
             video_format="short",
             audio_mode=chosen_audio_mode,
             voice_delay_sec=voice_delay_sec,
-            watermark_style="cover"
+            watermark_style="wide_torso"
         )
 
         db.update_post(
@@ -214,7 +320,8 @@ async def process_detected_post(source: dict, post_meta: dict, bot_app=None) -> 
                 video_path=out_path,
                 title=seo_title,
                 description=seo_desc,
-                tags=seo_tags
+                tags=seo_tags,
+                privacy=privacy
             )
 
             if res.get("status") == "success":
@@ -237,9 +344,22 @@ async def process_detected_post(source: dict, post_meta: dict, bot_app=None) -> 
                         "narration": script_data.get("narration", "") if script_data else "",
                         "description": seo_desc,
                         "hashtags": seo_tags
-                    }, status="published")
+                    }, status="published", identifier=f"post_{post_id}")
                 except Exception as obs_e:
                     logger.debug(f"Obsidian sync notice: {obs_e}")
+
+                # Dispatch n8n event for cross-posting
+                try:
+                    from pipeline import n8n_client
+                    asyncio.create_task(n8n_client.dispatch_event("video.published", {
+                        "post_id": post_id,
+                        "title": seo_title,
+                        "youtube_url": res.get("video_url", ""),
+                        "source_url": source_url,
+                        "privacy": privacy
+                    }))
+                except Exception:
+                    pass
 
                 # Notify Telegram user
                 chat_id = db.get_setting("notification_chat_id")
@@ -277,9 +397,21 @@ async def process_detected_post(source: dict, post_meta: dict, bot_app=None) -> 
                     "narration": script_data.get("narration", "") if script_data else "",
                     "description": seo_desc,
                     "hashtags": seo_tags
-                }, status="queued")
+                }, status="queued", identifier=f"post_{post_id}")
             except Exception as obs_e:
                 logger.debug(f"Obsidian sync notice: {obs_e}")
+
+            # Dispatch n8n event for pending approval
+            try:
+                from pipeline import n8n_client
+                asyncio.create_task(n8n_client.dispatch_event("video.rendered", {
+                    "post_id": post_id,
+                    "title": seo_title,
+                    "source_url": source_url,
+                    "status": "pending_approval"
+                }))
+            except Exception:
+                pass
 
             # Send preview to Telegram chat with inline approval buttons
             chat_id = db.get_setting("notification_chat_id")
@@ -369,13 +501,155 @@ async def check_all_monitored_sources(bot_app=None) -> dict:
         except Exception as e:
             logger.error(f"Error checking source #{source.get('id')}: {e}")
 
+    # Check Obsidian Ideas Vault for #ready notes
+    try:
+        from pipeline import obsidian_sync
+        ready_ideas = obsidian_sync.scan_ideas_vault()
+        for idea in ready_ideas:
+            logger.info(f"💡 Found ready Obsidian Idea: '{idea['title']}' ({idea['url']})")
+            idea_job_id = f"idea_{uuid.uuid4().hex[:6]}"
+            obsidian_sync.mark_idea_processed(idea["file_path"], idea_job_id)
+            from server import execute_pipeline, JOBS
+            job_dir = config.WORK_DIR / idea_job_id
+            job_dir.mkdir(parents=True, exist_ok=True)
+            JOBS[idea_job_id] = {
+                "id": idea_job_id,
+                "status": "queued",
+                "step": "ingest",
+                "created_at": time.time(),
+                "url": idea["url"],
+                "job_dir": job_dir,
+                "source_type": "url",
+                "title": idea["title"]
+            }
+            chat_id = db.get_setting("notification_chat_id")
+            tg_uid = int(chat_id) if chat_id and str(chat_id).isdigit() else None
+            asyncio.create_task(execute_pipeline(
+                idea_job_id,
+                preset_key=idea.get("preset", "gist"),
+                start=0,
+                end=60,
+                note=idea.get("note", "Obsidian Idea trigger"),
+                watermark=config.DEFAULT_WATERMARK,
+                telegram_user_id=tg_uid
+            ))
+            total_new += 1
+    except Exception as idea_err:
+        logger.debug(f"Obsidian ideas scan notice: {idea_err}")
+
     return {"sources_checked": len(sources), "new_posts": total_new}
 
+async def queue_catalog_items(source_id: int, items: list[dict], mode: str = "approval", preset: str = "quick_transform", cadence_per_day: int = 0, start_now: bool = True, bot_app=None) -> dict:
+    """
+    Schedules a list of inspected catalog items into the drip queue.
+    If cadence_per_day > 0, offsets each post by (24 / cadence_per_day) hours.
+    """
+    from datetime import datetime, timedelta
+    source = db.get_source(source_id) or {
+        "id": source_id,
+        "platform": items[0].get("platform", "youtube") if items else "youtube",
+        "name": "Custom Catalog Selection",
+        "preset": preset,
+        "mode_override": mode
+    }
+
+    interval_hours = 0
+    if cadence_per_day > 0:
+        interval_hours = 24.0 / float(cadence_per_day)
+
+    now = datetime.utcnow()
+    queued_count = 0
+    immediate_dispatched = 0
+
+    for idx, item in enumerate(items):
+        v_id = item.get("video_id")
+        v_url = item.get("url")
+        if not v_id or not v_url:
+            continue
+
+        # If starting now and this is the first post (or cadence is 0 for immediate batch)
+        if (idx == 0 and start_now) or (cadence_per_day == 0 and start_now):
+            # Process immediately
+            asyncio.create_task(process_detected_post(source, item, bot_app))
+            immediate_dispatched += 1
+            queued_count += 1
+        else:
+            # Stagger into the scheduled queue
+            offset_hours = (idx if not start_now else idx) * interval_hours
+            sched_time = (now + timedelta(hours=offset_hours)).strftime("%Y-%m-%d %H:%M:%S")
+            db.add_to_scheduled_queue(
+                source_id=source["id"],
+                source_url=v_url,
+                video_id=v_id,
+                platform=source.get("platform", "youtube"),
+                title=item.get("title", ""),
+                thumbnail=item.get("thumbnail", ""),
+                uploader=item.get("uploader", ""),
+                episode=item.get("episode", 0),
+                series_name=item.get("series_name", ""),
+                mode=mode,
+                preset=preset,
+                scheduled_for=sched_time
+            )
+            queued_count += 1
+
+    return {
+        "ok": True,
+        "queued": queued_count,
+        "dispatched_immediately": immediate_dispatched,
+        "cadence_per_day": cadence_per_day
+    }
+
+async def process_scheduled_cadence_queue(bot_app=None) -> int:
+    """Checks for due scheduled drip items and dispatches them into the pipeline."""
+    due_items = db.get_due_scheduled_items()
+    if not due_items:
+        return 0
+
+    logger.info(f"⏰ Processing {len(due_items)} due scheduled cadence items...")
+    count = 0
+    for item in due_items:
+        q_id = item["id"]
+        db.update_scheduled_item(q_id, "processing")
+        
+        # Build source structure
+        source = db.get_source(item["source_id"]) or {
+            "id": item["source_id"],
+            "platform": item.get("platform", "youtube"),
+            "name": f"Source #{item['source_id']}",
+            "preset": item.get("preset", "quick_transform"),
+            "mode_override": item.get("mode", "approval")
+        }
+        
+        post_meta = {
+            "video_id": item["video_id"],
+            "url": item["source_url"],
+            "title": item.get("title", "Scheduled Video"),
+            "uploader": item.get("uploader", "Original Creator"),
+            "thumbnail": item.get("thumbnail", ""),
+            "episode": item.get("episode", 0),
+            "series_name": item.get("series_name", "")
+        }
+        
+        try:
+            await process_detected_post(source, post_meta, bot_app)
+            db.update_scheduled_item(q_id, "completed")
+            count += 1
+        except Exception as e:
+            logger.error(f"Error processing scheduled item #{q_id}: {e}")
+            db.update_scheduled_item(q_id, "failed")
+
+    return count
+
 async def start_watcher_background_loop(bot_app=None):
-    """Background task that runs continuously, scanning sources at configured intervals."""
+    """Background task that runs continuously, scanning sources and processing cadence queues."""
     logger.info("🟢 Social Media Watcher Background Loop started.")
     while True:
         try:
+            # 1. Process any due scheduled drip posts
+            await process_scheduled_cadence_queue(bot_app)
+
+            # 2. Scan monitored sources
             interval_mins = int(db.get_setting("check_interval_minutes", "15"))
             interval_secs = max(interval_mins * 60, 120)  # At least 2 minutes between checks
             

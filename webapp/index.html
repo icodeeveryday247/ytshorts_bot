@@ -175,26 +175,123 @@
         </div>
       </div>
 
+      <!-- Quick Channel & Series Inspector Card -->
+      <div class="card" style="margin-bottom: 18px; border: 1px solid rgba(99,102,241,0.4); background: rgba(99,102,241,0.06);">
+        <div class="card-header">
+          <div class="card-title">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+            Inspect Channel, Series or Playlist Catalog
+          </div>
+          <span class="pill-badge" style="background: rgba(99,102,241,0.25); color: #c7d2fe;">Visual Browser</span>
+        </div>
+        <p class="field-hint" style="margin-top: 4px; margin-bottom: 12px;">Browse existing posts, series episodes (Part 1, 2, 3...), and pick high-insight viral clips to queue.</p>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <input type="text" id="quick-inspect-url" class="text-input" style="flex: 3; min-width: 220px;" placeholder="Paste handle (@creator) or URL (YouTube, TikTok, Playlist)">
+          <button class="btn-primary" style="padding: 0 18px; height: 42px; white-space: nowrap;" onclick="triggerQuickInspect()">
+            <span>🔍</span> Inspect Catalog
+          </button>
+        </div>
+      </div>
+
+      <!-- Scraper Session Cookies (cookies.txt) Management Card -->
+      <div class="card" style="margin-bottom: 18px; border: 1px solid rgba(16, 185, 129, 0.3); background: rgba(16, 185, 129, 0.04);">
+        <div class="card-header" style="display: flex; justify-content: space-between; align-items: center;">
+          <div class="card-title">
+            <span style="font-size: 1.1rem;">🍪</span>
+            Cloud Scraper Session Cookies (<code style="font-size: 0.82rem; background: rgba(255,255,255,0.08); padding: 2px 6px; border-radius: 4px;">cookies.txt</code>)
+          </div>
+          <span id="cookies-status-badge" class="pill-badge" style="background: rgba(100,116,139,0.3); color: #94a3b8;">Checking...</span>
+        </div>
+        <p class="field-hint" style="margin-top: 4px; margin-bottom: 10px;">
+          Bypasses bot verification and login walls on cloud deployments (Render) for TikTok, Twitter/X, and Instagram scraping.
+        </p>
+
+        <!-- Status & Details Panel -->
+        <div id="cookies-info-box" style="display: none; padding: 10px 14px; background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.25); border-radius: var(--radius-sm); margin-bottom: 12px; font-size: 0.82rem;">
+          <div style="display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
+            <div>
+              <strong style="color: #6ee7b7;">Authenticated Platforms:</strong>
+              <span id="cookies-platforms-list" style="margin-left: 6px; color: #fff;">None detected</span>
+            </div>
+            <div>
+              <span id="cookies-size-detail" style="color: var(--text-dim);">0 KB</span>
+              <span style="color: var(--text-dim); margin: 0 4px;">•</span>
+              <span id="cookies-date-detail" style="color: var(--text-dim);">-</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Action Controls -->
+        <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+          <input type="file" id="cookies-file-input" accept=".txt" style="display: none;" onchange="handleCookiesFileUpload(this)">
+          <button class="btn-primary" style="padding: 0 16px; height: 38px; font-size: 0.82rem;" onclick="document.getElementById('cookies-file-input').click()">
+            <span>📤</span> Upload cookies.txt
+          </button>
+          <button class="btn-secondary" style="padding: 0 14px; height: 38px; font-size: 0.82rem;" onclick="toggleCookiesPasteBox()">
+            <span>📝</span> Paste Netscape Text
+          </button>
+          <a id="cookies-download-btn" href="/api/cookies/download" download="cookies.txt" class="btn-secondary" style="display: none; padding: 0 14px; height: 38px; font-size: 0.82rem; text-decoration: none; align-items: center; justify-content: center;">
+            <span>⬇️</span> Download
+          </a>
+          <button id="cookies-delete-btn" class="btn-secondary" style="display: none; padding: 0 14px; height: 38px; font-size: 0.82rem; color: #f87171; border-color: rgba(239,68,68,0.3);" onclick="deleteCookiesFile()">
+            <span>🗑️</span> Remove
+          </button>
+        </div>
+
+        <!-- Collapsible Paste Box -->
+        <div id="cookies-paste-box" style="display: none; margin-top: 12px;">
+          <textarea id="cookies-paste-content" class="text-input" style="width: 100%; height: 110px; font-family: monospace; font-size: 0.75rem;" placeholder="# Netscape HTTP Cookie File&#10;.tiktok.com&#9;TRUE&#9;/&#9;TRUE&#9;1780000000&#9;sessionid&#9;xyz..."></textarea>
+          <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px;">
+            <button class="btn-secondary" style="padding: 4px 12px; font-size: 0.8rem;" onclick="toggleCookiesPasteBox()">Cancel</button>
+            <button class="btn-primary" style="padding: 4px 16px; font-size: 0.8rem;" onclick="submitPastedCookies()">Save Cookies</button>
+          </div>
+        </div>
+      </div>
+
       <!-- Add Monitored Account Card -->
       <div class="card" style="margin-bottom: 18px;">
         <div class="card-header">
           <div class="card-title">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="16"></line><line x1="8" y1="12" x2="16" y2="12"></line></svg>
-            Add Monitored Social Account
+            Add Monitored Social Account & Drip Schedule
           </div>
         </div>
-        <div style="display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap;">
-          <select id="mon-platform" class="text-input" style="flex: 1; min-width: 120px;">
+        <div style="display: grid; grid-template-columns: 1fr 2fr; gap: 8px; margin-top: 12px;">
+          <select id="mon-platform" class="text-input">
+            <option value="auto">Auto-Detect Platform</option>
             <option value="tiktok">TikTok</option>
+            <option value="youtube">YouTube Shorts / Channel</option>
             <option value="instagram">Instagram</option>
             <option value="twitter">Twitter / X</option>
-            <option value="youtube">YouTube Shorts</option>
-            <option value="facebook">Facebook</option>
           </select>
-          <input type="text" id="mon-handle" class="text-input" style="flex: 2; min-width: 180px;" placeholder="@username or channel profile URL">
-          <button class="btn-primary" style="padding: 0 18px; height: 42px;" onclick="submitAddSource()">Add</button>
+          <input type="text" id="mon-handle" class="text-input" placeholder="@username or channel profile URL">
         </div>
-        <p class="field-hint" style="margin-top: 8px;">Supports handles (e.g. <code>@dailyclips</code>) or full profile URLs.</p>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px;">
+          <div>
+            <label class="field-label" style="font-size: 0.72rem; margin-bottom: 3px;">Posting Cadence (Drip Schedule)</label>
+            <select id="mon-cadence" class="text-input">
+              <option value="0">⚡ Immediate (As soon as detected)</option>
+              <option value="1">📅 1 Episode Daily (24h spacing)</option>
+              <option value="2" selected>📅 2 Episodes Daily (12h spacing)</option>
+              <option value="3">📅 3 Episodes Daily (8h spacing)</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" style="font-size: 0.72rem; margin-bottom: 3px;">Catalog Sorting / Filter</label>
+            <select id="mon-sort" class="text-input">
+              <option value="recent">🆕 Recent Uploads</option>
+              <option value="views">🔥 Top Views (High Insights)</option>
+              <option value="series">🎬 Series / Episodes (Part 1, 2, 3...)</option>
+              <option value="random">🎲 Random Back-Catalog Pick</option>
+            </select>
+          </div>
+        </div>
+
+        <div style="display: flex; gap: 8px; margin-top: 10px; align-items: center;">
+          <input type="text" id="mon-playlist-group" class="text-input" style="flex: 1;" placeholder="Series / Topic Name (e.g. 'Anime Recaps', 'Movie Part Series')">
+          <button class="btn-primary" style="padding: 0 20px; height: 42px;" onclick="submitAddSource()">Add & Monitor</button>
+        </div>
       </div>
 
       <!-- Monitored Channels List -->
@@ -211,12 +308,26 @@
         </div>
       </div>
 
-      <!-- Pending Approval Queue -->
+      <!-- Upcoming Scheduled Drip Queue -->
+      <div class="card" style="margin-bottom: 18px;">
+        <div class="card-header" style="display: flex; justify-content: space-between; align-items: center;">
+          <div class="card-title">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+            Scheduled Drip Queue (<span id="scheduled-count-badge">0</span>)
+          </div>
+          <button class="btn-secondary" style="padding: 3px 10px; font-size: 0.74rem;" onclick="loadScheduledQueue()">Refresh</button>
+        </div>
+        <div id="scheduled-queue-list" style="margin-top: 12px;">
+          <p style="font-size: 0.82rem; color: var(--text-dim); text-align: center; padding: 14px 0;">No drip episodes queued. Inspect a channel or playlist to queue episodes!</p>
+        </div>
+      </div>
+
+      <!-- Pending Approval Queue (Mode A) -->
       <div class="card">
         <div class="card-header">
           <div class="card-title">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 14 14"></polyline></svg>
-            Pending Approval Queue
+            Pending Approval Queue (Mode A)
           </div>
           <span id="pending-count-badge" class="pill-badge" style="background: rgba(245,158,11,0.2); color: #fbbf24;">0 Ready</span>
         </div>
@@ -383,20 +494,26 @@
         </div>
       </div>
       <div class="form-group" style="margin-top: 14px;">
-        <label class="field-label">Watermark Style & Logo Replacement</label>
-        <p class="field-hint" style="margin-bottom: 8px;">Eliminate other channels' logos (e.g. UTRENDZ TV, TikTok IDs) with your branding:</p>
-        <div class="pos-selector" style="grid-template-columns: 1fr 1fr;">
-          <label class="pos-card selected" id="wm-style-cover" onclick="selectWatermarkStyle('cover')">
-            <input type="radio" name="watermark-style" value="cover" checked style="display:none">
+        <label class="field-label">Anti-Watermark Masking & Defocus</label>
+        <p class="field-hint" style="margin-bottom: 8px;">Defeats static logos and vertically moving/floating creator watermarks (e.g. TikTok handles):</p>
+        <div class="pos-selector" style="grid-template-columns: 1fr 1fr 1fr;">
+          <label class="pos-card selected" id="wm-style-wide_torso" onclick="selectWatermarkStyle('wide_torso')">
+            <input type="radio" name="watermark-style" value="wide_torso" checked style="display:none">
             <span class="pos-icon">🛡️</span>
-            <div class="pos-name">Cover & Replace Logo</div>
-            <div class="pos-desc">Blurs old logo & stamps your channel branding</div>
+            <div class="pos-name">Torso Shield</div>
+            <div class="pos-desc">Blurs moving & floating vertical watermarks</div>
+          </label>
+          <label class="pos-card" id="wm-style-cover" onclick="selectWatermarkStyle('cover')">
+            <input type="radio" name="watermark-style" value="cover" style="display:none">
+            <span class="pos-icon">🎯</span>
+            <div class="pos-name">Fixed Logo Cover</div>
+            <div class="pos-desc">Blurs corner/fixed logos (Top/Bottom)</div>
           </label>
           <label class="pos-card" id="wm-style-transparent" onclick="selectWatermarkStyle('transparent')">
             <input type="radio" name="watermark-style" value="transparent" style="display:none">
             <span class="pos-icon">✨</span>
-            <div class="pos-name">Transparent Overlay</div>
-            <div class="pos-desc">Clean logo without background blur</div>
+            <div class="pos-name">Clean Overlay</div>
+            <div class="pos-desc">Direct stamp with no blur patch</div>
           </label>
         </div>
       </div>
@@ -429,6 +546,33 @@
           </label>
         </div>
       </div>
+
+      <!-- Subtitle Style & Anti-Watermark Masking Box -->
+      <div class="form-group" style="margin-top: 14px;">
+        <label class="field-label">Subtitle Style & Captions Shield</label>
+        <p class="field-hint" style="margin-bottom: 8px;">Styled subtitle backing box hides floating watermark text directly under captions:</p>
+        <div class="pos-selector" style="grid-template-columns: 1fr 1fr 1fr;">
+          <label class="pos-card selected" id="cap-style-frosted_box" onclick="selectCaptionStyle('frosted_box')">
+            <input type="radio" name="caption-style" value="frosted_box" checked style="display:none">
+            <span class="pos-icon">📦</span>
+            <div class="pos-name">Frosted Pill</div>
+            <div class="pos-desc">Alex Hormozi style: masks moving tags</div>
+          </label>
+          <label class="pos-card" id="cap-style-solid_box" onclick="selectCaptionStyle('solid_box')">
+            <input type="radio" name="caption-style" value="solid_box" style="display:none">
+            <span class="pos-icon">⬛</span>
+            <div class="pos-name">Solid Banner</div>
+            <div class="pos-desc">100% opaque black backing pill</div>
+          </label>
+          <label class="pos-card" id="cap-style-karaoke_pop" onclick="selectCaptionStyle('karaoke_pop')">
+            <input type="radio" name="caption-style" value="karaoke_pop" style="display:none">
+            <span class="pos-icon">✨</span>
+            <div class="pos-name">Outline Only</div>
+            <div class="pos-desc">Glowing pop text without box</div>
+          </label>
+        </div>
+      </div>
+
       <div class="form-group" style="margin-top: 14px;">
         <label for="watermark-input" class="field-label">Channel Handle Badge (Caption Overlay)</label>
         <input type="text" id="watermark-input" class="text-input" value="@the_spoiltbrat1" placeholder="@YourChannel">
@@ -573,6 +717,78 @@
       </div>
     </div>
 
+  </div>
+
+  <!-- Visual Catalog & Series Browser Modal -->
+  <div id="modal-catalog" class="catalog-modal">
+    <div class="catalog-modal-content">
+      <div class="catalog-header">
+        <div class="catalog-title-group">
+          <h2>
+            <span>🎬</span> <span id="catalog-channel-title">Channel Catalog</span>
+          </h2>
+          <p id="catalog-channel-meta">Found 0 videos • Select episodes to batch queue</p>
+        </div>
+        <button class="catalog-close-btn" onclick="closeCatalogModal()">✕</button>
+      </div>
+
+      <!-- Filter & Sort Toolbar -->
+      <div class="catalog-toolbar">
+        <div class="catalog-sort-chips">
+          <button class="sort-chip active" id="sort-recent" onclick="sortCatalog('recent')">🆕 Recent</button>
+          <button class="sort-chip" id="sort-views" onclick="sortCatalog('views')">🔥 Top Views (Insights)</button>
+          <button class="sort-chip" id="sort-series" onclick="sortCatalog('series')">🎬 Series (Part 1→N)</button>
+          <button class="sort-chip" id="sort-random" onclick="sortCatalog('random')">🎲 Random 3</button>
+        </div>
+        <div class="catalog-select-actions">
+          <button class="btn-secondary" style="padding: 4px 10px; font-size: 0.72rem;" onclick="selectAllCatalog(true)">Select All</button>
+          <button class="btn-secondary" style="padding: 4px 10px; font-size: 0.72rem;" onclick="selectTopCatalog(3)">Top 3</button>
+          <button class="btn-secondary" style="padding: 4px 10px; font-size: 0.72rem;" onclick="selectAllCatalog(false)">Clear</button>
+        </div>
+      </div>
+
+      <!-- Catalog Video Grid -->
+      <div class="catalog-body">
+        <div id="catalog-loading" style="display: none; text-align: center; padding: 40px 0;">
+          <div class="loader-orbit" style="margin: 0 auto 12px;"><div class="orbit-circle"></div><div class="orbit-core">🔍</div></div>
+          <p style="font-size: 0.85rem; color: #a5b4fc;">Extracting channel catalog & detecting series episodes...</p>
+        </div>
+        <div id="catalog-items-grid" class="catalog-grid"></div>
+      </div>
+
+      <!-- Sticky Action Bar -->
+      <div class="catalog-sticky-bar">
+        <div class="catalog-options-group">
+          <div class="catalog-opt-item">
+            <span class="catalog-opt-label">Mode</span>
+            <select id="cat-mode-select" class="text-input" style="padding: 5px 8px; font-size: 0.76rem; width: auto;">
+              <option value="approval">🛡️ Mode A: Approval Queue</option>
+              <option value="autopilot">⚡ Mode B: Auto-Pilot (Live)</option>
+            </select>
+          </div>
+          <div class="catalog-opt-item">
+            <span class="catalog-opt-label">Cadence (Drip)</span>
+            <select id="cat-cadence-select" class="text-input" style="padding: 5px 8px; font-size: 0.76rem; width: auto;">
+              <option value="0">⚡ Immediate (All Now)</option>
+              <option value="1">📅 1 Episode Daily</option>
+              <option value="2" selected>📅 2 Episodes Daily (12h)</option>
+              <option value="3">📅 3 Episodes Daily (8h)</option>
+            </select>
+          </div>
+          <div class="catalog-opt-item">
+            <span class="catalog-opt-label">Preset</span>
+            <select id="cat-preset-select" class="text-input" style="padding: 5px 8px; font-size: 0.76rem; width: auto;">
+              <option value="quick_transform">⚡ Quick Transform (9:16 + Audio)</option>
+              <option value="gist">🧠 Full AI Gist (Narration + Subtitles)</option>
+            </select>
+          </div>
+        </div>
+
+        <button id="btn-queue-selected" class="btn-primary" style="padding: 10px 22px; font-size: 0.88rem;" onclick="submitCatalogSelection()">
+          🚀 Queue (<span id="selected-count-label">0</span>) Episodes
+        </button>
+      </div>
+    </div>
   </div>
 
   <script src="app.js"></script>

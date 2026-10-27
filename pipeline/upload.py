@@ -55,7 +55,7 @@ def get_credentials(interactive: bool = False) -> Credentials | None:
     return creds
 
 
-def upload_short(video_path: Path, title: str, description: str, tags: list[str]) -> dict:
+def upload_short(video_path: Path, title: str, description: str, tags: list[str], privacy: str = None) -> dict:
     """Uploads rendered MP4 file to YouTube as a Short."""
     creds = get_credentials(interactive=False)
     if not creds:
@@ -69,6 +69,8 @@ def upload_short(video_path: Path, title: str, description: str, tags: list[str]
     if "#Shorts" not in description:
         description = f"{description}\n\n#Shorts #Viral"
 
+    effective_privacy = privacy or config.YOUTUBE_PRIVACY or "private"
+
     yt = build("youtube", "v3", credentials=creds)
     body = {
         "snippet": {
@@ -78,7 +80,7 @@ def upload_short(video_path: Path, title: str, description: str, tags: list[str]
             "categoryId": "24"
         },
         "status": {
-            "privacyStatus": config.YOUTUBE_PRIVACY,
+            "privacyStatus": effective_privacy,
             "selfDeclaredMadeForKids": False
         }
     }
@@ -95,12 +97,12 @@ def upload_short(video_path: Path, title: str, description: str, tags: list[str]
 
         video_id = response.get("id")
         video_url = f"https://youtube.com/shorts/{video_id}"
-        logger.info(f"Uploaded successfully to YouTube: {video_url}")
+        logger.info(f"Uploaded successfully to YouTube: {video_url} ({effective_privacy})")
         return {
             "status": "success",
             "video_id": video_id,
             "video_url": video_url,
-            "privacy": config.YOUTUBE_PRIVACY
+            "privacy": effective_privacy
         }
     except Exception as e:
         err = str(e)

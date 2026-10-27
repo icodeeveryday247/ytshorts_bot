@@ -1,0 +1,232 @@
+{
+  "name": "Shorts Studio Pro - Viral Radar & Multi-Platform Publisher",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 6
+            }
+          ]
+        }
+      },
+      "id": "1",
+      "name": "Schedule Trigger (Every 6h)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        220,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC_x5XG1OV2P6uZZ5FSM9Ttw",
+        "options": {}
+      },
+      "id": "2",
+      "name": "Fetch Channel Video Feed (XML/RSS)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        460,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// 1. Parse XML/RSS feed items\nconst feedXml = $input.first().json.data || $input.first().json;\nconst items = [];\n\n// Regex parser for standard video RSS/Atom feeds (works for YouTube channels)\nconst entryRegex = /<entry>[\\s\\S]*?<\\/entry>/g;\nconst matches = (typeof feedXml === 'string' ? feedXml : JSON.stringify(feedXml)).match(entryRegex) || [];\n\nfor (const entry of matches.slice(0, 5)) {\n  const idMatch = entry.match(/<yt:videoId>([^<]+)<\\/yt:videoId>/);\n  const titleMatch = entry.match(/<title>([^<]+)<\\/title>/);\n  \n  if (idMatch && titleMatch) {\n    const videoId = idMatch[1];\n    const rawTitle = titleMatch[1];\n    \n    // Detect Episode & Series\n    let epNum = 0;\n    const epMatch = rawTitle.match(/(?:part|pt|episode|ep)\\.?\\s*([0-9]+)/i);\n    if (epMatch) {\n      epNum = parseInt(epMatch[1]);\n    }\n    \n    items.push({\n      json: {\n        url: `https://www.youtube.com/watch?v=${videoId}`,\n        video_id: videoId,\n        title: rawTitle,\n        episode: epNum,\n        series_name: epNum > 0 ? rawTitle.replace(/(?:part|pt|episode|ep)\\.?\\s*[0-9]+/i, '').trim() : rawTitle,\n        preset: \"gist\",\n        watermark_style: \"wide_torso\",\n        caption_style: \"frosted_box\",\n        auto_upload: false\n      }\n    });\n  }\n}\n\nreturn items.length ? items : [{ json: { notice: \"No new entries found or custom URL needed\" } }];"
+      },
+      "id": "3",
+      "name": "Filter Viral Clips & Detect Episodes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://your-studio-app.onrender.com/api/webhook/ingest",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Webhook-Secret",
+              "value": "shorts_studio_secure_key_2026"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"url\": \"{{ $json.url }}\",\n  \"preset\": \"{{ $json.preset }}\",\n  \"title\": \"{{ $json.title }}\",\n  \"episode\": {{ $json.episode }},\n  \"series_name\": \"{{ $json.series_name }}\",\n  \"watermark_style\": \"{{ $json.watermark_style }}\",\n  \"caption_style\": \"{{ $json.caption_style }}\",\n  \"auto_upload\": {{ $json.auto_upload }}\n}",
+        "options": {}
+      },
+      "id": "4",
+      "name": "Send to Shorts Studio Ingest API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        940,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "shorts-event",
+        "options": {}
+      },
+      "id": "5",
+      "name": "Shorts Studio Event Listener",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        220,
+        560
+      ],
+      "webhookId": "shorts-event"
+    },
+    {
+      "parameters": {
+        "dataType": "string",
+        "value1": "={{ $json.body.event }}",
+        "rules": {
+          "rules": [
+            {
+              "value2": "video.published"
+            },
+            {
+              "value2": "video.rendered"
+            }
+          ]
+        }
+      },
+      "id": "6",
+      "name": "Route Event Type",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        460,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "YOUR_TELEGRAM_CHAT_ID",
+        "text": "=🎉 *YouTube Short Published!*\n\n📌 *Title:* {{ $json.body.data.title }}\n🔗 [Watch on YouTube]({{ $json.body.data.youtube_url }})\n\n_Auto-distribution triggered across connected social networks._",
+        "additionalFields": {
+          "parse_mode": "Markdown"
+        }
+      },
+      "id": "7",
+      "name": "Telegram Broadcast Alert",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        740,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.tiktok.com/v2/post/publish/video/init/",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_TIKTOK_ACCESS_TOKEN"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"post_info\": {\n    \"title\": \"{{ $json.body.data.title }}\",\n    \"privacy_level\": \"PUBLIC_TO_EVERYONE\",\n    \"disable_duet\": false,\n    \"disable_comment\": false\n  },\n  \"source_info\": {\n    \"source\": \"PULL_FROM_URL\",\n    \"video_url\": \"{{ $json.body.data.youtube_url }}\"\n  }\n}",
+        "options": {}
+      },
+      "id": "8",
+      "name": "Cross-Post to TikTok (Optional)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        740,
+        640
+      ]
+    }
+  ],
+  "connections": {
+    "Schedule Trigger (Every 6h)": {
+      "main": [
+        [
+          {
+            "node": "Fetch Channel Video Feed (XML/RSS)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Channel Video Feed (XML/RSS)": {
+      "main": [
+        [
+          {
+            "node": "Filter Viral Clips & Detect Episodes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Viral Clips & Detect Episodes": {
+      "main": [
+        [
+          {
+            "node": "Send to Shorts Studio Ingest API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shorts Studio Event Listener": {
+      "main": [
+        [
+          {
+            "node": "Route Event Type",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Event Type": {
+      "main": [
+        [
+          {
+            "node": "Telegram Broadcast Alert",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Cross-Post to TikTok (Optional)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

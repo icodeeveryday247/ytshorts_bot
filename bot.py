@@ -345,6 +345,38 @@ async def logs_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     await update.message.reply_text(text, parse_mode="Markdown")
 
+async def vault_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Inspects Obsidian Content Vault status and triggers processing of ready ideas."""
+    if not await guard(update):
+        return
+
+    from pipeline import obsidian_sync
+    dirs = obsidian_sync.get_vault_dirs()
+    pub_count = len(list(dirs["published"].glob("*.md")))
+    queue_count = len(list(dirs["queue"].glob("*.md")))
+    ideas_count = len(list(dirs["ideas"].glob("*.md")))
+    disc_count = len(list(dirs["discarded"].glob("*.md")))
+
+    # Check for #ready ideas
+    ready_ideas = obsidian_sync.scan_ideas_vault()
+    ready_msg = ""
+    if ready_ideas:
+        ready_msg = f"\n\n⚡ **Auto-Triggering {len(ready_ideas)} Ready Idea(s)...**"
+        asyncio.create_task(watcher.check_all_monitored_sources(context.application))
+
+    msg = (
+        "📚 **Obsidian Content Vault Status:**\n\n"
+        f"• **🎉 Published Shorts**: `{pub_count}`\n"
+        f"• **⏳ In Review / Queue**: `{queue_count}`\n"
+        f"• **💡 Content Ideas Bank**: `{ideas_count}`\n"
+        f"• **📁 Total Notes Managed**: `{pub_count + queue_count + ideas_count}` (Archived: `{disc_count}`)\n"
+        f"• **Directory**: `{config.OBSIDIAN_VAULT_DIR}`"
+        f"{ready_msg}\n\n"
+        "_Tip: Drop notes in `yt_shorts_vault/Ideas` with a video link and tag `#ready` to auto-produce!_"
+    )
+    obsidian_sync.update_vault_dashboard()
+    await update.message.reply_text(msg, parse_mode="Markdown")
+
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Handles video URLs sent in chat with optional range slicing."""
     if not await guard(update):
@@ -547,12 +579,14 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.edit_message_caption("🚀 **Uploading to YouTube Shorts via YouTube Data API...**")
         db.update_post(post_id, status="uploading")
         
+        privacy = db.get_setting("youtube_privacy", config.YOUTUBE_PRIVACY or "private")
         res = await asyncio.to_thread(
             upload.upload_short,
             video_path=video_path,
             title=post["seo_title"],
             description=post["seo_desc"],
-            tags=post.get("seo_tags") or ["Shorts", "Viral"]
+            tags=post.get("seo_tags") or ["Shorts", "Viral"],
+            privacy=privacy
         )
 
         if res.get("status") == "success":
@@ -562,18 +596,37 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 youtube_video_id=res.get("video_id", ""),
                 youtube_url=res.get("video_url", "")
             )
+            # Promote Obsidian note from Queue to Published
             try:
                 from pipeline import obsidian_sync
-                obsidian_sync.save_short_to_obsidian({
+                obsidian_sync.promote_short_to_published(
+                    identifier=f"post_{post_id}",
+                    title=post.get("seo_title") or post.get("title"),
+                    video_meta={
+                        "title": post["seo_title"],
+                        "youtube_url": res.get("video_url", ""),
+                        "source_url": post.get("source_url", ""),
+                        "topic_title": post.get("title", ""),
+                        "description": post["seo_desc"],
+                        "hashtags": post.get("seo_tags") or []
+                    }
+                )
+            except Exception:
+                pass
+
+            # Dispatch n8n event for cross-posting
+            try:
+                from pipeline import n8n_client
+                asyncio.create_task(n8n_client.dispatch_event("video.published", {
+                    "post_id": post_id,
                     "title": post["seo_title"],
                     "youtube_url": res.get("video_url", ""),
                     "source_url": post.get("source_url", ""),
-                    "topic_title": post.get("title", ""),
-                    "description": post["seo_desc"],
-                    "hashtags": post.get("seo_tags") or []
-                }, status="published")
+                    "privacy": res.get("privacy", privacy)
+                }))
             except Exception:
                 pass
+
             await query.edit_message_caption(
                 f"🎉 **Published Successfully to YouTube Shorts!**\n\n"
                 f"✨ **Title**: {post['seo_title']}\n"
@@ -603,6 +656,27 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 Path(post["rendered_video_path"]).unlink(missing_ok=True)
             except Exception:
                 pass
+
+        # Move Obsidian note to Discarded
+        try:
+            from pipeline import obsidian_sync
+            obsidian_sync.discard_short_note(
+                identifier=f"post_{post_id}",
+                title=post.get("seo_title") or (post.get("title") if post else "")
+            )
+        except Exception:
+            pass
+
+        # Dispatch n8n event
+        try:
+            from pipeline import n8n_client
+            asyncio.create_task(n8n_client.dispatch_event("post.discarded", {
+                "post_id": post_id,
+                "title": post.get("seo_title") if post else ""
+            }))
+        except Exception:
+            pass
+
         await query.edit_message_caption("❌ **Post Discarded.** This video will not be published to YouTube.")
         return
 
@@ -725,6 +799,24 @@ async def run_chat_job(app: Application, status_msg, job_id: str, preset_key: st
         ass_file = None
         voice_delay_sec = 0.0
 
+        chosen_caption_style = "frosted_box"
+        m_cap = re.search(r'(?:caption|sub|subtitle)\s*:\s*([a-zA-Z_-]+)', note_text, re.I)
+        if m_cap:
+            raw_c = m_cap.group(1).lower().strip()
+            if raw_c in ("pop", "karaoke_pop", "classic"):
+                chosen_caption_style = "karaoke_pop"
+            elif raw_c in ("solid", "solid_box", "black"):
+                chosen_caption_style = "solid_box"
+
+        chosen_wm_style = "wide_torso"
+        m_wm_style = re.search(r'(?:mask|delogo|cover)\s*:\s*([a-zA-Z_-]+)', note_text, re.I)
+        if m_wm_style:
+            raw_w = m_wm_style.group(1).lower().strip()
+            if raw_w in ("cover", "top", "bottom"):
+                chosen_wm_style = "cover"
+            elif raw_w in ("clean", "transparent", "none"):
+                chosen_wm_style = "transparent"
+
         if preset_key != "quick_transform":
             await status_msg.edit_text(f"🎙️ **Step 2/4**: Multimodal AI Vision & Scripting ({preset['title']})...")
             script_data = await asyncio.to_thread(
@@ -748,7 +840,7 @@ async def run_chat_job(app: Application, status_msg, job_id: str, preset_key: st
             if chosen_audio_mode == "original_only":
                 voice_file = None
                 ass_path = job_dir / "watermark.ass"
-                captions.write_karaoke_ass([], ass_path, watermark=config.DEFAULT_WATERMARK)
+                captions.write_karaoke_ass([], ass_path, watermark=config.DEFAULT_WATERMARK, caption_style=chosen_caption_style)
                 ass_file = "watermark.ass"
                 voice_delay_sec = 0.0
             elif chosen_audio_mode == "outro_hook":
@@ -757,19 +849,19 @@ async def run_chat_job(app: Application, status_msg, job_id: str, preset_key: st
                 voice_info = await asyncio.to_thread(render.probe_video_stream, voice_path)
                 voice_dur = voice_info.get("duration", 3.2)
                 voice_delay_sec = max(0.0, effective_dur - voice_dur - 0.3)
-                captions.write_karaoke_ass(words, ass_path, watermark=config.DEFAULT_WATERMARK, time_offset=voice_delay_sec)
+                captions.write_karaoke_ass(words, ass_path, watermark=config.DEFAULT_WATERMARK, time_offset=voice_delay_sec, caption_style=chosen_caption_style)
                 voice_file = "voice.mp3"
                 ass_file = "cap.ass"
             else:
                 words = await tts.synthesize_voiceover(script_data["narration"], voice, voice_path)
-                captions.write_karaoke_ass(words, ass_path, watermark=config.DEFAULT_WATERMARK, time_offset=0.0)
+                captions.write_karaoke_ass(words, ass_path, watermark=config.DEFAULT_WATERMARK, time_offset=0.0, caption_style=chosen_caption_style)
                 voice_file = "voice.mp3"
                 ass_file = "cap.ass"
                 voice_delay_sec = 0.0
         else:
             chosen_audio_mode = "original_only"
             ass_path = job_dir / "watermark.ass"
-            captions.write_karaoke_ass([], ass_path, watermark=config.DEFAULT_WATERMARK)
+            captions.write_karaoke_ass([], ass_path, watermark=config.DEFAULT_WATERMARK, caption_style=chosen_caption_style)
             voice_file = None
             ass_file = "watermark.ass"
 
@@ -780,7 +872,7 @@ async def run_chat_job(app: Application, status_msg, job_id: str, preset_key: st
 
         # Step 3: Pure FFmpeg Adaptive Render (CPU Semaphore Locked)
         format_label = "9:16 Short" if chosen_format == "short" else "Long-Form Video"
-        await status_msg.edit_text(f"🎬 **Step 3/4**: Rendering {format_label} (watermark overlay & cinematic color grade)...")
+        await status_msg.edit_text(f"🎬 **Step 3/4**: Rendering {format_label} (anti-watermark shield & color grade)...")
         async with server.RENDER_SEMAPHORE:
             out_path = await asyncio.to_thread(
                 render.render_short,
@@ -795,7 +887,7 @@ async def run_chat_job(app: Application, status_msg, job_id: str, preset_key: st
                 video_format=chosen_format,
                 audio_mode=chosen_audio_mode,
                 voice_delay_sec=voice_delay_sec,
-                watermark_style="cover"
+                watermark_style=chosen_wm_style
             )
 
         job["output_video"] = out_path
@@ -881,6 +973,7 @@ def main():
     app.add_handler(CommandHandler("settings", settings_command))
     app.add_handler(CommandHandler("clean", clean_command))
     app.add_handler(CommandHandler("logs", logs_command))
+    app.add_handler(CommandHandler(["vault", "syncvault"], vault_command))
     app.add_handler(CallbackQueryHandler(on_callback))
     app.add_handler(MessageHandler(filters.VIDEO | filters.Document.VIDEO, handle_video_file))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
