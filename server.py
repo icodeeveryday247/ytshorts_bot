@@ -138,7 +138,7 @@ async def execute_pipeline(job_id: str, preset_key: str, start: int, end: int, n
                            audio_mode: str = "outro_hook",
                            watermark_style: str = "wide_torso",
                            caption_style: str = "frosted_box",
-                           telegram_user_id: int = None):
+                           telegram_user_id: int = None, post_id: int = 0):
     """Executes the complete video generation pipeline (Shorts or Long-Form up to 60 mins)."""
     job = JOBS.get(job_id)
     if not job:
@@ -360,28 +360,66 @@ async def execute_pipeline(job_id: str, preset_key: str, start: int, end: int, n
             except Exception as up_err:
                 log_event(job_id, f"Auto-publish error: {up_err}", level="WARNING")
 
-        # Deliver directly to user in Telegram if user ID is known
-        if telegram_user_id and config.TELEGRAM_BOT_TOKEN:
+        # Update database record if this job is tracked in processed_posts
+        if post_id:
             try:
-                from telegram import Bot
+                from pipeline import db
+                db.update_post(
+                    post_id,
+                    rendered_video_path=str(out_path),
+                    seo_title=job.get("title"),
+                    seo_desc=job.get("description"),
+                    seo_tags=job.get("hashtags", []),
+                    status="published" if job.get("auto_upload") else "pending_approval"
+                )
+            except Exception as pe:
+                logger.debug(f"Could not update post {post_id}: {pe}")
+
+        # Deliver directly to user in Telegram with approval buttons if in Mode A
+        eff_tg_user = telegram_user_id or (int(config.TELEGRAM_CHAT_ID) if getattr(config, 'TELEGRAM_CHAT_ID', '') and str(config.TELEGRAM_CHAT_ID).isdigit() else None)
+        if eff_tg_user and config.TELEGRAM_BOT_TOKEN:
+            try:
+                from telegram import Bot, InlineKeyboardButton, InlineKeyboardMarkup
                 t_bot = Bot(token=config.TELEGRAM_BOT_TOKEN)
                 label = "🔥 **Topic / Gist**" if job.get("content_type") == "gist" else "🍿 **Movie**"
-                cap = (
-                    f"🎉 **Your Video is Ready!**\n\n"
-                    f"🎬 **Title**: {job.get('title', 'Video')}\n"
-                    f"{label}: {job.get('movie_title', 'Auto-Detected')}\n"
-                    f"🎵 **Music**: {job.get('music_track', 'Original Audio')}\n"
-                )
+                
+                kb = None
+                if not job.get("auto_upload") and post_id:
+                    cap = (
+                        f"🎬 **[APPROVAL REQUIRED] New Video Ready!**\n\n"
+                        f"✨ **Title**: {job.get('title', 'Video')}\n"
+                        f"📝 **Description**:\n_{job.get('description', '')[:250]}..._\n\n"
+                        f"👇 Select an action below:"
+                    )
+                    kb = InlineKeyboardMarkup([
+                        [
+                            InlineKeyboardButton("🚀 Approve & Publish", callback_data=f"auto_appr:{post_id}"),
+                            InlineKeyboardButton("❌ Discard", callback_data=f"auto_disc:{post_id}")
+                        ],
+                        [
+                            InlineKeyboardButton("✏️ Edit Title", callback_data=f"auto_edittitle:{post_id}"),
+                            InlineKeyboardButton("📝 Edit Desc", callback_data=f"auto_editdesc:{post_id}")
+                        ]
+                    ])
+                else:
+                    cap = (
+                        f"🎉 **Your Video is Ready!**\n\n"
+                        f"🎬 **Title**: {job.get('title', 'Video')}\n"
+                        f"{label}: {job.get('movie_title', 'Auto-Detected')}\n"
+                        f"🎵 **Music**: {job.get('music_track', 'Original Audio')}\n"
+                    )
+
                 with open(out_path, "rb") as vf:
                     await t_bot.send_video(
-                        chat_id=telegram_user_id,
+                        chat_id=eff_tg_user,
                         video=vf,
                         caption=cap[:1024],
+                        reply_markup=kb,
                         supports_streaming=True
                     )
-                log_event(job_id, f"Video delivered directly to Telegram user {telegram_user_id}")
+                log_event(job_id, f"Video delivered directly to Telegram user {eff_tg_user}")
             except Exception as e:
-                log_event(job_id, f"Notice: Could not deliver video to Telegram user {telegram_user_id}: {e}", level="WARNING")
+                log_event(job_id, f"Notice: Could not deliver video to Telegram user {eff_tg_user}: {e}", level="WARNING")
 
         # Dispatch Webhook Callback & n8n event
         callback_payload = {
@@ -957,7 +995,7 @@ async def handle_webhook_ingest(request: web.Request) -> web.Response:
     callback_url = data.get("callback_url", "").strip()
     auto_upload = bool(data.get("auto_upload", False))
     tg_user = data.get("telegram_user_id")
-    telegram_user_id = int(tg_user) if tg_user and str(tg_user).isdigit() else None
+    telegram_user_id = int(tg_user) if tg_user and str(tg_user).isdigit() else (int(config.TELEGRAM_CHAT_ID) if getattr(config, 'TELEGRAM_CHAT_ID', '') and str(config.TELEGRAM_CHAT_ID).isdigit() else None)
     video_format = data.get("video_format", "short")
     framing = data.get("framing", "blur")
     outro_cta = data.get("outro_cta", "comment_for_title")
@@ -973,6 +1011,32 @@ async def handle_webhook_ingest(request: web.Request) -> web.Response:
     if series_name and not custom_title:
         custom_title = series_name
 
+    # Register into processed_posts so it appears in the WebApp Review Queue and /queue
+    post_id = 0
+    try:
+        from pipeline import db
+        import re
+        plat, _ = db.normalize_platform_url("auto", url)
+        v_m = re.search(r'/video/(\d+)', url) or re.search(r'(?:v=|shorts/|youtu\.be/)([a-zA-Z0-9_-]{11})', url)
+        v_id = v_m.group(1) if v_m else job_id
+        post_id = db.record_post(
+            source_id=0,
+            platform=plat,
+            video_id=v_id,
+            source_url=url,
+            title=custom_title or "Viral Short",
+            uploader=data.get("uploader", "Creator"),
+            job_dir=str(job_dir),
+            thumbnail=data.get("thumbnail", ""),
+            episode=episode,
+            series_name=series_name,
+            view_count=int(data.get("views", 0))
+        )
+        if not auto_upload:
+            db.update_post(post_id, status="pending_approval")
+    except Exception as dbe:
+        logger.warning(f"Could not record post for webhook {job_id}: {dbe}")
+
     JOBS[job_id] = {
         "id": job_id,
         "status": "queued",
@@ -984,7 +1048,8 @@ async def handle_webhook_ingest(request: web.Request) -> web.Response:
         "callback_url": callback_url,
         "auto_upload": auto_upload,
         "episode": episode,
-        "series_name": series_name
+        "series_name": series_name,
+        "post_id": post_id
     }
 
     asyncio.create_task(execute_pipeline(
@@ -1002,7 +1067,8 @@ async def handle_webhook_ingest(request: web.Request) -> web.Response:
         outro_cta=outro_cta,
         watermark_style=watermark_style,
         caption_style=caption_style,
-        telegram_user_id=telegram_user_id
+        telegram_user_id=telegram_user_id,
+        post_id=post_id
     ))
 
     return web.json_response({

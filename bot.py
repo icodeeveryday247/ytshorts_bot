@@ -98,6 +98,7 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "📌 **Quick Commands:**\n"
         "• `/mode` — Switch between Approval Mode and Auto-Pilot\n"
         "• `/watch` — Add/list monitored social accounts (`/watch add tiktok @user`)\n"
+        "• `/queue` — View all pending approval videos and scheduled drips\n"
         "• `/privacy` — Set YouTube upload privacy (`public`, `unlisted`, `private`)\n"
         "• `/settings` — View system status and configuration"
     )
@@ -112,7 +113,10 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         InlineKeyboardButton("⚙️ Mode Toggle", callback_data="btn_mode"),
         InlineKeyboardButton("📡 Monitored Accounts", callback_data="btn_watch")
     ])
-    keyboard.append([InlineKeyboardButton("⚙️ System Status", callback_data="btn_settings")])
+    keyboard.append([
+        InlineKeyboardButton("📋 View Queues", callback_data="btn_queue"),
+        InlineKeyboardButton("⚙️ System Status", callback_data="btn_settings")
+    ])
 
     try:
         await update.message.reply_text(
@@ -345,6 +349,68 @@ async def logs_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     await update.message.reply_text(text, parse_mode="Markdown")
 
+async def queue_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Displays all pending approval videos and scheduled drip releases."""
+    if not await guard(update):
+        return
+
+    pending = db.get_pending_posts()
+    scheduled = db.get_scheduled_queue(limit=15)
+
+    target_msg = update.effective_message
+
+    if not pending and not scheduled:
+        msg = (
+            "📭 **Your Queues are Empty!**\n\n"
+            "• **Pending Approval**: `0` videos\n"
+            "• **Scheduled Drips**: `0` videos\n\n"
+            "To monitor handles or inspect content, tap **🚀 Launch Shorts Studio** or use `/watch list`."
+        )
+        await target_msg.reply_text(
+            msg,
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("🚀 Launch Shorts Studio", web_app=WebAppInfo(url=get_webapp_url()))
+            ]]),
+            parse_mode="Markdown"
+        )
+        return
+
+    text = "📋 **Shorts Studio Pro — Queue Dashboard**\n\n"
+
+    # 1. Pending Approval
+    if pending:
+        text += f"🛡️ **Mode A: Awaiting Your Approval ({len(pending)} total):**\n"
+        for p in pending[:5]:
+            ep_tag = f" [Part {p['episode']}]" if p.get("episode") else ""
+            title = p.get("seo_title") or p.get("title") or "Untitled Video"
+            text += f"• **#{p['id']}**{ep_tag} {title[:40]}\n"
+        text += "\n"
+
+    # 2. Scheduled Drip Releases
+    if scheduled:
+        text += f"📅 **Upcoming Scheduled Drips ({len(scheduled)} total):**\n"
+        for s in scheduled[:5]:
+            ep_tag = f" [Part {s['episode']}]" if s.get("episode") else ""
+            title = s.get("title") or "Scheduled Clip"
+            sched = s.get("scheduled_for", "")[:16]
+            text += f"• **#{s['id']}**{ep_tag} {title[:35]}\n  ⏰ Release: `{sched} UTC`\n"
+
+    buttons = [
+        [InlineKeyboardButton("🚀 Open Full Review Queue in Mini App", web_app=WebAppInfo(url=get_webapp_url()))]
+    ]
+    if pending:
+        top_p = pending[0]
+        buttons.append([
+            InlineKeyboardButton(f"🚀 Quick Approve #{top_p['id']}", callback_data=f"auto_appr:{top_p['id']}"),
+            InlineKeyboardButton(f"❌ Discard #{top_p['id']}", callback_data=f"auto_disc:{top_p['id']}")
+        ])
+
+    await target_msg.reply_text(
+        text,
+        reply_markup=InlineKeyboardMarkup(buttons),
+        parse_mode="Markdown"
+    )
+
 async def vault_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Inspects Obsidian Content Vault status and triggers processing of ready ideas."""
     if not await guard(update):
@@ -531,6 +597,8 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return await privacy_command(update, context)
     elif data == "btn_watch":
         return await watch_command(update, context)
+    elif data == "btn_queue":
+        return await queue_command(update, context)
 
     # Posting Mode Toggles
     if data.startswith("set_mode:"):
@@ -969,6 +1037,7 @@ def main():
     app.add_handler(CommandHandler(["start", "help"], start_command))
     app.add_handler(CommandHandler("mode", mode_command))
     app.add_handler(CommandHandler("watch", watch_command))
+    app.add_handler(CommandHandler(["queue", "pending"], queue_command))
     app.add_handler(CommandHandler("privacy", privacy_command))
     app.add_handler(CommandHandler("settings", settings_command))
     app.add_handler(CommandHandler("clean", clean_command))

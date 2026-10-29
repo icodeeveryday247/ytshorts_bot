@@ -26,9 +26,10 @@ COBALT_TIMEOUT = int(os.getenv("COBALT_TIMEOUT", "6"))
 
 # Telegram & Gemini Credentials
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
+TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "7035191872").strip()
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 GEMINI_MODELS = ["gemini-3.5-flash", "gemini-3.1-flash-lite", "gemini-flash-latest", "gemini-3.8-flash"]
-ALLOWED_USER_IDS = {int(x) for x in os.getenv("ALLOWED_USER_IDS", "").split(",") if x.strip()}
+ALLOWED_USER_IDS = {int(x) for x in os.getenv("ALLOWED_USER_IDS", "7035191872").split(",") if x.strip()}
 
 # YouTube API Credentials
 YOUTUBE_CLIENT_SECRET_FILE = Path(os.getenv("YOUTUBE_CLIENT_SECRET_FILE", str(BASE_DIR / "client_secret.json")))
@@ -62,10 +63,7 @@ WEBAPP_URL = os.getenv("WEBAPP_URL", os.getenv("RENDER_EXTERNAL_URL", "")).rstri
 MAX_UPLOAD_SIZE = 500 * 1024 * 1024  # 500 MB upload limit for Mini App (solves Telegram 20MB bot limit!)
 
 # n8n Automation Engine & Webhooks
-N8N_URL = os.getenv("N8N_URL", "").rstrip("/")
 N8N_WEBHOOK_URL = os.getenv("N8N_WEBHOOK_URL", "").strip()
-N8N_API_KEY = os.getenv("N8N_API_KEY", "")
-WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "")
 
 # Video Specifications
 TARGET_WIDTH = 1080

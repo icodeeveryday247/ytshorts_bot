@@ -17,41 +17,54 @@
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
       "position": [
-        220,
-        280
-      ]
-    },
-    {
-      "parameters": {
-        "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC_x5XG1OV2P6uZZ5FSM9Ttw",
-        "options": {}
-      },
-      "id": "2",
-      "name": "Fetch Channel Video Feed (XML/RSS)",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [
-        460,
-        280
-      ]
-    },
-    {
-      "parameters": {
-        "jsCode": "// 1. Parse XML/RSS feed items\nconst feedXml = $input.first().json.data || $input.first().json;\nconst items = [];\n\n// Regex parser for standard video RSS/Atom feeds (works for YouTube channels)\nconst entryRegex = /<entry>[\\s\\S]*?<\\/entry>/g;\nconst matches = (typeof feedXml === 'string' ? feedXml : JSON.stringify(feedXml)).match(entryRegex) || [];\n\nfor (const entry of matches.slice(0, 5)) {\n  const idMatch = entry.match(/<yt:videoId>([^<]+)<\\/yt:videoId>/);\n  const titleMatch = entry.match(/<title>([^<]+)<\\/title>/);\n  \n  if (idMatch && titleMatch) {\n    const videoId = idMatch[1];\n    const rawTitle = titleMatch[1];\n    \n    // Detect Episode & Series\n    let epNum = 0;\n    const epMatch = rawTitle.match(/(?:part|pt|episode|ep)\\.?\\s*([0-9]+)/i);\n    if (epMatch) {\n      epNum = parseInt(epMatch[1]);\n    }\n    \n    items.push({\n      json: {\n        url: `https://www.youtube.com/watch?v=${videoId}`,\n        video_id: videoId,\n        title: rawTitle,\n        episode: epNum,\n        series_name: epNum > 0 ? rawTitle.replace(/(?:part|pt|episode|ep)\\.?\\s*[0-9]+/i, '').trim() : rawTitle,\n        preset: \"gist\",\n        watermark_style: \"wide_torso\",\n        caption_style: \"frosted_box\",\n        auto_upload: false\n      }\n    });\n  }\n}\n\nreturn items.length ? items : [{ json: { notice: \"No new entries found or custom URL needed\" } }];"
-      },
-      "id": "3",
-      "name": "Filter Viral Clips & Detect Episodes",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [
-        700,
+        200,
         280
       ]
     },
     {
       "parameters": {
         "method": "POST",
-        "url": "https://your-studio-app.onrender.com/api/webhook/ingest",
+        "url": "https://ytshorts-bot-9rlm.onrender.com/api/monitor/inspect",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"url\": \"https://www.tiktok.com/@PRO_GAMING77\",\n  \"limit\": 20,\n  \"sort_by\": \"views\"\n}",
+        "options": {}
+      },
+      "id": "2",
+      "name": "Inspect Social Handle / Playlist Catalog",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract top un-ingested viral videos and detect series episodes\nconst response = $input.first().json;\nconst items = response.items || [];\n\n// Filter out videos already processed by Shorts Studio\nconst unhandled = items.filter(v => !v.is_processed);\n\n// Take top 3 highest-performing viral videos\nconst selected = (unhandled.length ? unhandled : items).slice(0, 3);\n\nreturn selected.map(item => ({\n  json: {\n    url: item.url,\n    video_id: item.video_id,\n    title: item.title,\n    uploader: item.uploader || 'Creator',\n    views: item.views || 0,\n    episode: item.episode || 0,\n    series_name: item.series_name || item.title,\n    preset: \"gist\",\n    watermark_style: \"wide_torso\",\n    caption_style: \"frosted_box\",\n    auto_upload: false\n  }\n}));"
+      },
+      "id": "3",
+      "name": "Filter Top Insights & Episodes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://ytshorts-bot-9rlm.onrender.com/api/webhook/ingest",
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
@@ -67,7 +80,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={\n  \"url\": \"{{ $json.url }}\",\n  \"preset\": \"{{ $json.preset }}\",\n  \"title\": \"{{ $json.title }}\",\n  \"episode\": {{ $json.episode }},\n  \"series_name\": \"{{ $json.series_name }}\",\n  \"watermark_style\": \"{{ $json.watermark_style }}\",\n  \"caption_style\": \"{{ $json.caption_style }}\",\n  \"auto_upload\": {{ $json.auto_upload }}\n}",
+        "jsonBody": "={\n  \"url\": \"{{ $json.url }}\",\n  \"preset\": \"{{ $json.preset }}\",\n  \"title\": \"{{ $json.title }}\",\n  \"episode\": {{ $json.episode }},\n  \"series_name\": \"{{ $json.series_name }}\",\n  \"watermark_style\": \"{{ $json.watermark_style }}\",\n  \"caption_style\": \"{{ $json.caption_style }}\",\n  \"auto_upload\": {{ $json.auto_upload }},\n  \"callback_url\": \"https://jaydenspark.app.n8n.cloud/webhook/shorts-event\",\n  \"telegram_user_id\": 7035191872\n}",
         "options": {}
       },
       "id": "4",
@@ -75,7 +88,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        940,
+        920,
         280
       ]
     },
@@ -90,7 +103,7 @@
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
       "position": [
-        220,
+        200,
         560
       ],
       "webhookId": "shorts-event"
@@ -115,13 +128,13 @@
       "type": "n8n-nodes-base.switch",
       "typeVersion": 3,
       "position": [
-        460,
+        440,
         560
       ]
     },
     {
       "parameters": {
-        "chatId": "YOUR_TELEGRAM_CHAT_ID",
+        "chatId": "7035191872",
         "text": "=🎉 *YouTube Short Published!*\n\n📌 *Title:* {{ $json.body.data.title }}\n🔗 [Watch on YouTube]({{ $json.body.data.youtube_url }})\n\n_Auto-distribution triggered across connected social networks._",
         "additionalFields": {
           "parse_mode": "Markdown"
@@ -132,9 +145,10 @@
       "type": "n8n-nodes-base.telegram",
       "typeVersion": 1.2,
       "position": [
-        740,
+        720,
         480
-      ]
+      ],
+      "disabled": true
     },
     {
       "parameters": {
@@ -159,9 +173,10 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        740,
+        720,
         640
-      ]
+      ],
+      "disabled": true
     }
   ],
   "connections": {
@@ -169,25 +184,25 @@
       "main": [
         [
           {
-            "node": "Fetch Channel Video Feed (XML/RSS)",
+            "node": "Inspect Social Handle / Playlist Catalog",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Fetch Channel Video Feed (XML/RSS)": {
+    "Inspect Social Handle / Playlist Catalog": {
       "main": [
         [
           {
-            "node": "Filter Viral Clips & Detect Episodes",
+            "node": "Filter Top Insights & Episodes",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Filter Viral Clips & Detect Episodes": {
+    "Filter Top Insights & Episodes": {
       "main": [
         [
           {

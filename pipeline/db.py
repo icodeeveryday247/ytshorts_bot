@@ -125,7 +125,7 @@ def init_db(db_path: Path = None):
             "global_mode": "approval",          # "approval" (Mode A) or "autopilot" (Mode B)
             "youtube_privacy": config.YOUTUBE_PRIVACY or "private",
             "check_interval_minutes": "15",
-            "notification_chat_id": "",
+            "notification_chat_id": getattr(config, "TELEGRAM_CHAT_ID", ""),
             "default_preset": "quick_transform"
         }
         for k, v in defaults.items():
@@ -139,7 +139,10 @@ def init_db(db_path: Path = None):
 def get_setting(key: str, default: str = None) -> str:
     with get_connection() as conn:
         row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
-        return row["value"] if row else default
+        val = row["value"] if row else default
+        if key == "notification_chat_id" and (not val):
+            return getattr(config, "TELEGRAM_CHAT_ID", default or "")
+        return val
 
 def set_setting(key: str, value: str):
     with get_connection() as conn:
