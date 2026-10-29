@@ -180,6 +180,79 @@ async def privacy_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif update.callback_query:
         await update.callback_query.message.reply_text(text, reply_markup=kb, parse_mode="Markdown")
 
+
+async def inspect_and_suggest_viral(update: Update, context: ContextTypes.DEFAULT_TYPE, source: dict):
+    """Inspects a monitored account for its top viral videos and presents them with 1-tap queue actions."""
+    target_msg = update.effective_message
+    target_url = source.get("target_url") or ""
+    source_id = source.get("id", 0)
+    source_name = source.get("name") or target_url
+
+    status_msg = await target_msg.reply_text(
+        f"🔎 **Analyzing Top Viral Insights for {source_name}...**\nScanning views, episodes, and engagement data...",
+        parse_mode="Markdown"
+    )
+
+    try:
+        catalog = await asyncio.to_thread(watcher.inspect_source_catalog, target_url, limit=20, sort_by="views")
+        if not catalog.get("ok") or not catalog.get("items"):
+            await status_msg.edit_text(
+                f"✅ **Account Added!**\nURL: `{target_url}`\n\n"
+                f"ℹ️ *(Live scraper didn't return immediate items; background scanner will check periodically)*",
+                parse_mode="Markdown"
+            )
+            return
+
+        unprocessed = [x for x in catalog["items"] if not x.get("is_processed")]
+        top_items = unprocessed[:3] if unprocessed else catalog["items"][:3]
+
+        if not top_items:
+            await status_msg.edit_text(
+                f"✅ **Account Monitored!**\nAll current catalog videos have already been processed.",
+                parse_mode="Markdown"
+            )
+            return
+
+        # Cache in bot_data for 1-tap callback execution
+        context.bot_data.setdefault("catalog_cache", {})[str(source_id)] = top_items
+
+        ch_title = catalog.get("channel_title") or source_name
+        text = f"🔥 **Top Viral Videos Detected for {ch_title}:**\n\n"
+        for i, it in enumerate(top_items, 1):
+            ep_badge = f" [Part {it['episode']}]" if it.get("episode") else ""
+            dur = f" • ⏱️ `{it['duration_str']}`" if it.get("duration_str") and it["duration_str"] != "0:00" else ""
+            views = it.get("views_str") or str(it.get("views", 0))
+            text += f"{i}️⃣ **{it['title'][:45]}**{ep_badge}\n"
+            text += f"   👁️ `{views} views`{dur}\n\n"
+
+        text += "⚡ **Choose how you want to queue these viral videos:**"
+
+        buttons = [
+            [
+                InlineKeyboardButton("🚀 Queue Top 3 (Mode A: Approval)", callback_data=f"cat_q:{source_id}:approval:0")
+            ],
+            [
+                InlineKeyboardButton("⚡ Queue Top 3 (Mode B: Autopilot)", callback_data=f"cat_q:{source_id}:autopilot:0")
+            ],
+            [
+                InlineKeyboardButton("📅 Drip Release (1 Video / Day)", callback_data=f"cat_q:{source_id}:approval:1")
+            ]
+        ]
+        webapp_url = get_webapp_url()
+        if webapp_url.startswith("https://"):
+            buttons.append([
+                InlineKeyboardButton("🎯 Select in Mini App", web_app=WebAppInfo(url=webapp_url))
+            ])
+
+        await status_msg.edit_text(text, reply_markup=InlineKeyboardMarkup(buttons), parse_mode="Markdown")
+
+    except Exception as e:
+        logger.error(f"Error in inspect_and_suggest_viral: {e}")
+        await status_msg.edit_text(
+            f"✅ **Account Monitored!**\nID: `#{source_id}`\nBackground watcher is active.",
+            parse_mode="Markdown"
+        )
+
 async def watch_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Manage monitored social media accounts & channels."""
     if not await guard(update):
@@ -216,9 +289,14 @@ async def watch_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             text += f"  Target: `{s['target_url']}`\n"
             text += f"  Last Checked: {last_checked}\n\n"
 
+            curr_mode = s.get('mode_override') or db.get_setting('global_mode', 'approval')
+            next_mode = 'autopilot' if curr_mode == 'approval' else 'approval'
+            mode_btn_label = '⚡ To Autopilot' if next_mode == 'autopilot' else '🛡️ To Approval'
+
             buttons.append([
-                InlineKeyboardButton(f"{'⏸️ Pause' if s['enabled'] else '▶️ Resume'} #{s['id']}", callback_data=f"src_toggle:{s['id']}"),
-                InlineKeyboardButton(f"🗑️ Delete #{s['id']}", callback_data=f"src_del:{s['id']}")
+                InlineKeyboardButton(f"🔍 Top Viral #{s['id']}", callback_data=f"src_insp:{s['id']}"),
+                InlineKeyboardButton(f"{mode_btn_label} #{s['id']}", callback_data=f"src_mode_toggle:{s['id']}:{next_mode}"),
+                InlineKeyboardButton(f"🗑️ Del #{s['id']}", callback_data=f"src_del:{s['id']}")
             ])
 
         buttons.append([InlineKeyboardButton("🔄 Scan All Accounts Now", callback_data="src_check_now")])
@@ -253,6 +331,43 @@ async def watch_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"The system will automatically detect new uploads from this profile!",
             parse_mode="Markdown"
         )
+        # Automatically run instant viral catalog inspection for immediate top 3 queueing
+        asyncio.create_task(inspect_and_suggest_viral(update, context, source))
+        return
+
+    elif subcmd in ("inspect", "viral", "top"):
+        if len(args) < 2:
+            await update.message.reply_text("Usage: `/watch inspect <source_id_or_url>`\nExample: `/watch inspect 1` or `/watch inspect tiktok @user`", parse_mode="Markdown")
+            return
+        
+        target_arg = args[1]
+        if target_arg.isdigit():
+            source = db.get_source(int(target_arg))
+        else:
+            plat, norm_url = db.normalize_platform_url("auto", target_arg)
+            source = {"id": 0, "platform": plat, "target_url": norm_url, "name": target_arg}
+
+        if not source:
+            await update.message.reply_text(f"❌ Source `{target_arg}` not found.", parse_mode="Markdown")
+            return
+
+        await inspect_and_suggest_viral(update, context, source)
+        return
+
+    elif subcmd == "mode":
+        if len(args) < 3 or not args[1].isdigit():
+            await update.message.reply_text("Usage: `/watch mode <source_id> <approval|autopilot>`\nExample: `/watch mode 1 autopilot`", parse_mode="Markdown")
+            return
+        sid = int(args[1])
+        new_mode = args[2].lower()
+        if new_mode not in ("approval", "autopilot"):
+            await update.message.reply_text("Mode must be either `approval` (Mode A) or `autopilot` (Mode B).", parse_mode="Markdown")
+            return
+        if db.update_source_mode(sid, new_mode):
+            label = "🛡️ Mode A (Approval Required)" if new_mode == "approval" else "⚡ Mode B (Real-Time Auto-Pilot)"
+            await update.message.reply_text(f"✅ Source `#{sid}` mode updated to `{label}`!", parse_mode="Markdown")
+        else:
+            await update.message.reply_text(f"❌ Source `#{sid}` not found.", parse_mode="Markdown")
         return
 
     elif subcmd in ("check", "scan", "now"):
@@ -606,6 +721,71 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         db.set_setting("global_mode", new_mode)
         mode_label = "🛡️ Mode A: Approval Required" if new_mode == "approval" else "⚡ Mode B: 100% Real-Time Auto-Pilot"
         await query.edit_message_text(f"✅ **Posting Mode Updated to {mode_label}!**\nUse `/mode` or `/settings` anytime to change.", parse_mode="Markdown")
+        return
+
+    # Source Viral Inspection callback
+    if data.startswith("src_insp:"):
+        sid = int(data.split(":")[1])
+        source = db.get_source(sid)
+        if source:
+            await inspect_and_suggest_viral(update, context, source)
+        return
+
+    # Source Mode Toggle callback
+    if data.startswith("src_mode_toggle:"):
+        parts = data.split(":")
+        sid = int(parts[1])
+        mode = parts[2]
+        db.update_source_mode(sid, mode)
+        label = "🛡️ Mode A (Approval)" if mode == "approval" else "⚡ Mode B (Autopilot)"
+        await query.edit_message_text(f"✅ Source `#{sid}` updated to **{label}**!\nUse `/watch list` to review.", parse_mode="Markdown")
+        return
+
+    # Ingest Viral Catalog Selection callback
+    if data.startswith("cat_q:"):
+        parts = data.split(":")
+        source_id = int(parts[1])
+        mode = parts[2]
+        cadence = int(parts[3])
+
+        cached_items = context.bot_data.get("catalog_cache", {}).get(str(source_id), [])
+        if not cached_items:
+            source = db.get_source(source_id)
+            if source:
+                cat = await asyncio.to_thread(watcher.inspect_source_catalog, source["target_url"], limit=10, sort_by="views")
+                cached_items = [x for x in cat.get("items", []) if not x.get("is_processed")][:3]
+
+        if not cached_items:
+            await query.edit_message_text("⚠️ No videos available to queue or catalog expired. Try `/watch inspect` again.", parse_mode="Markdown")
+            return
+
+        source = db.get_source(source_id) or {
+            "id": source_id,
+            "platform": cached_items[0].get("platform", "youtube"),
+            "name": f"Source #{source_id}",
+            "preset": "quick_transform",
+            "mode_override": mode
+        }
+
+        res = await watcher.queue_catalog_items(
+            source_id=source_id,
+            items=cached_items,
+            mode=mode,
+            preset=source.get("preset", "quick_transform"),
+            cadence_per_day=cadence,
+            start_now=True,
+            bot_app=context.application
+        )
+
+        mode_label = "🛡️ Mode A: Approval Required" if mode == "approval" else "⚡ Mode B: Autopilot (Direct Upload)"
+        cad_label = f" (Drip {cadence} video/day)" if cadence > 0 else " (Processing now)"
+        await query.edit_message_text(
+            f"✅ **Queued {len(cached_items)} Viral Videos Successfully!**\n\n"
+            f"• **Target Mode**: `{mode_label}`\n"
+            f"• **Schedule**: `{cad_label}`\n\n"
+            f"Rendering has started in the background. Use `/queue` to track approval and release status!",
+            parse_mode="Markdown"
+        )
         return
 
     # YouTube Privacy Toggles

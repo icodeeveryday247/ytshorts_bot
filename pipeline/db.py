@@ -225,6 +225,12 @@ def update_source_cadence(source_id: int, cadence_per_day: int, sort_preference:
         conn.commit()
         return cursor.rowcount > 0
 
+def update_source_mode(source_id: int, mode_override: str) -> bool:
+    with get_connection() as conn:
+        cursor = conn.execute("UPDATE monitored_sources SET mode_override = ? WHERE id = ?", (mode_override, source_id))
+        conn.commit()
+        return cursor.rowcount > 0
+
 def list_sources(enabled_only: bool = False) -> list[dict]:
     with get_connection() as conn:
         query = "SELECT * FROM monitored_sources"
