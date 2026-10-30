@@ -75,7 +75,7 @@ MAX_SHORT_DURATION = 180   # Ceiling for YouTube Shorts (YouTube officially expa
 MAX_LONG_DURATION = 3600   # Ceiling for Long-Form Videos (Up to 60 minutes)
 MAX_INPUT_DURATION = 3600  # 60 minutes max source video length
 BITRATE = "3500k"
-JOB_TTL_SECONDS = 7200     # 2 hours before cleaning up old job work directories
+JOB_TTL_SECONDS = 86400    # 24 hours before cleaning up old job work directories
 
 # Presets
 PRESETS = {

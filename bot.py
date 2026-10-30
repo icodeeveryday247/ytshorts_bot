@@ -817,23 +817,52 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         _, post_id_str = data.split(":")
         post_id = int(post_id_str)
         post = db.get_post(post_id)
-        if not post or not post.get("rendered_video_path"):
-            return await query.message.reply_text("❌ Rendered video file expired or missing.")
 
-        video_path = Path(post["rendered_video_path"])
-        if not video_path.exists():
-            return await query.message.reply_text("❌ Rendered video file missing on disk.")
+        # Extract fallback title and description from message caption if db record missing
+        msg_caption = (query.message.caption or "") if query.message else ""
+        seo_title = post.get("seo_title") if post else ""
+        seo_desc = post.get("seo_desc") if post else ""
+        seo_tags = post.get("seo_tags") if post else ["Shorts", "Viral"]
+
+        if not seo_title and msg_caption:
+            t_m = re.search(r'\*\*Title\*\*:\s*([^\n]+)', msg_caption)
+            seo_title = t_m.group(1).strip() if t_m else "Viral YouTube Short #Shorts"
+        if not seo_desc and msg_caption:
+            d_m = re.search(r'\*\*Description\*\*:\s*([\s\S]+?)(?:👇|\Z)', msg_caption)
+            seo_desc = d_m.group(1).strip() if d_m else "#Shorts #Viral"
+
+        # Check if local video file exists on disk
+        video_path = Path(post["rendered_video_path"]) if post and post.get("rendered_video_path") else None
+        
+        # If missing on disk (e.g. server rebooted or >2h passed), recover directly from Telegram Cloud!
+        if not video_path or not video_path.exists():
+            if query.message and query.message.video:
+                try:
+                    await query.edit_message_caption("⏳ **Restoring video from Telegram Cloud CDN...**")
+                    temp_dir = config.WORK_DIR / f"recovery_{post_id}"
+                    temp_dir.mkdir(parents=True, exist_ok=True)
+                    video_path = temp_dir / "short.mp4"
+                    tg_file = await query.message.video.get_file()
+                    await tg_file.download_to_drive(video_path)
+                    if post:
+                        db.update_post(post_id, rendered_video_path=str(video_path))
+                except Exception as dl_err:
+                    logger.error(f"Failed to recover video from Telegram message: {dl_err}")
+                    return await query.message.reply_text("❌ Rendered video file missing on disk and could not be recovered from Telegram.")
+            else:
+                return await query.message.reply_text("❌ Rendered video file missing on disk.")
 
         await query.edit_message_caption("🚀 **Uploading to YouTube Shorts via YouTube Data API...**")
-        db.update_post(post_id, status="uploading")
+        if post:
+            db.update_post(post_id, status="uploading")
         
         privacy = db.get_setting("youtube_privacy", config.YOUTUBE_PRIVACY or "private")
         res = await asyncio.to_thread(
             upload.upload_short,
             video_path=video_path,
-            title=post["seo_title"],
-            description=post["seo_desc"],
-            tags=post.get("seo_tags") or ["Shorts", "Viral"],
+            title=seo_title or "Viral YouTube Short #Shorts",
+            description=seo_desc or "#Shorts #Viral",
+            tags=seo_tags or ["Shorts", "Viral"],
             privacy=privacy
         )
 
