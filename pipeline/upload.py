@@ -15,7 +15,20 @@ SCOPES = ["https://www.googleapis.com/auth/youtube.upload"]
 def get_credentials(interactive: bool = False) -> Credentials | None:
     """Retrieves valid YouTube OAuth2 credentials or refreshes expired token."""
     creds = None
-    if config.YOUTUBE_TOKEN_FILE.exists():
+    if not config.YOUTUBE_TOKEN_FILE.exists():
+        env_token = os.getenv("YOUTUBE_TOKEN_JSON", "").strip()
+        if env_token:
+            try:
+                import json
+                token_data = json.loads(env_token)
+                creds = Credentials.from_authorized_user_info(token_data, SCOPES)
+                config.YOUTUBE_TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+                config.YOUTUBE_TOKEN_FILE.write_text(json.dumps(token_data), encoding="utf-8")
+                logger.info("Loaded YouTube credentials from YOUTUBE_TOKEN_JSON environment variable.")
+            except Exception as e:
+                logger.error(f"Error loading YouTube token from YOUTUBE_TOKEN_JSON: {e}")
+
+    if not creds and config.YOUTUBE_TOKEN_FILE.exists():
         try:
             creds = Credentials.from_authorized_user_file(str(config.YOUTUBE_TOKEN_FILE), SCOPES)
         except Exception as e:
@@ -61,7 +74,11 @@ def upload_short(video_path: Path, title: str, description: str, tags: list[str]
     if not creds:
         return {
             "status": "error",
-            "message": "YouTube API not authorized. Please run python -m pipeline.upload on a desktop with a browser once."
+            "message": (
+                "YouTube API not authorized on Render. "
+                "Upload your local 'youtube_token.json' in the WebApp (YouTube Channel Authorization card) "
+                "or set YOUTUBE_TOKEN_JSON in your Render environment variables."
+            )
         }
 
     if "#Shorts" not in title:

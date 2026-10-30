@@ -248,6 +248,56 @@
         </div>
       </div>
 
+      <!-- YouTube Channel Authorization (youtube_token.json) Management Card -->
+      <div class="card" style="margin-bottom: 18px; border: 1px solid rgba(239, 68, 68, 0.3); background: rgba(239, 68, 68, 0.04);">
+        <div class="card-header" style="display: flex; justify-content: space-between; align-items: center;">
+          <div class="card-title">
+            <span style="font-size: 1.1rem;">🔴</span>
+            YouTube Channel Authorization (<code style="font-size: 0.82rem; background: rgba(255,255,255,0.08); padding: 2px 6px; border-radius: 4px;">youtube_token.json</code>)
+          </div>
+          <span id="yt-token-status-badge" class="pill-badge" style="background: rgba(100,116,139,0.3); color: #94a3b8;">Checking...</span>
+        </div>
+        <p class="field-hint" style="margin-top: 4px; margin-bottom: 10px;">
+          Authorizes cloud workers on Render to publish approved Shorts directly to your YouTube channel.
+        </p>
+
+        <!-- Status & Details Panel -->
+        <div id="yt-token-info-box" style="display: none; padding: 10px 14px; background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.25); border-radius: var(--radius-sm); margin-bottom: 12px; font-size: 0.82rem;">
+          <div style="display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
+            <div>
+              <strong style="color: #fca5a5;">OAuth Status:</strong>
+              <span id="yt-token-channel-status" style="margin-left: 6px; color: #fff;">Authorized</span>
+            </div>
+            <div>
+              <span id="yt-token-detail" style="color: var(--text-dim);">-</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Action Controls -->
+        <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+          <input type="file" id="yt-token-file-input" accept=".json" style="display: none;" onchange="handleYtTokenFileUpload(this)">
+          <button class="btn-primary" style="padding: 0 16px; height: 38px; font-size: 0.82rem; background: #dc2626;" onclick="document.getElementById('yt-token-file-input').click()">
+            <span>📤</span> Upload youtube_token.json
+          </button>
+          <button class="btn-secondary" style="padding: 0 14px; height: 38px; font-size: 0.82rem;" onclick="toggleYtTokenPasteBox()">
+            <span>📝</span> Paste Token JSON
+          </button>
+          <button id="yt-token-delete-btn" class="btn-secondary" style="display: none; padding: 0 14px; height: 38px; font-size: 0.82rem; color: #f87171; border-color: rgba(239,68,68,0.3);" onclick="deleteYtTokenFile()">
+            <span>🗑️</span> Remove
+          </button>
+        </div>
+
+        <!-- Collapsible Paste Box -->
+        <div id="yt-token-paste-box" style="display: none; margin-top: 12px;">
+          <textarea id="yt-token-paste-content" class="text-input" style="width: 100%; height: 110px; font-family: monospace; font-size: 0.75rem;" placeholder='{"token": "ya29...", "refresh_token": "1//...", ...}'></textarea>
+          <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px;">
+            <button class="btn-secondary" style="padding: 4px 12px; font-size: 0.8rem;" onclick="toggleYtTokenPasteBox()">Cancel</button>
+            <button class="btn-primary" style="padding: 4px 16px; font-size: 0.8rem; background: #dc2626;" onclick="submitPastedYtToken()">Save YouTube Token</button>
+          </div>
+        </div>
+      </div>
+
       <!-- Add Monitored Account Card -->
       <div class="card" style="margin-bottom: 18px;">
         <div class="card-header">

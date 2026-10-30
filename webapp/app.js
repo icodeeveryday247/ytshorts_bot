@@ -152,6 +152,9 @@ async function loadMonitorData() {
 
     // Load scraper session cookies status
     loadCookiesStatus();
+
+    // Load YouTube OAuth token status
+    loadYtTokenStatus();
   } catch (err) {
     console.error('Error loading monitor data:', err);
   }
@@ -1336,4 +1339,127 @@ async function deleteCookiesFile() {
     alert(`Error: ${err.message}`);
   }
 }
+
+// ==================== YouTube Channel OAuth Token Management ====================
+
+async function loadYtTokenStatus() {
+  const badge = document.getElementById('yt-token-status-badge');
+  const infoBox = document.getElementById('yt-token-info-box');
+  const statusEl = document.getElementById('yt-token-channel-status');
+  const detailEl = document.getElementById('yt-token-detail');
+  const delBtn = document.getElementById('yt-token-delete-btn');
+
+  try {
+    const res = await apiFetch('/api/youtube_token');
+    if (!res.ok) return;
+    const data = await res.json();
+
+    if (data.authorized) {
+      if (badge) {
+        badge.textContent = '🔴 Channel Connected';
+        badge.style.background = 'rgba(239,68,68,0.2)';
+        badge.style.color = '#fca5a5';
+      }
+      if (infoBox) infoBox.style.display = 'block';
+      if (statusEl) {
+        statusEl.textContent = data.source === 'environment' 
+          ? 'Authorized via Render Environment' 
+          : 'OAuth Token Active';
+      }
+      if (detailEl) {
+        detailEl.textContent = `Client: ${data.client_id || 'Configured'} • ${data.modified || ''}`;
+      }
+      if (delBtn) delBtn.style.display = data.source === 'file' ? 'inline-flex' : 'none';
+    } else {
+      if (badge) {
+        badge.textContent = '⚠️ Not Authorized';
+        badge.style.background = 'rgba(100,116,139,0.3)';
+        badge.style.color = '#94a3b8';
+      }
+      if (infoBox) infoBox.style.display = 'none';
+      if (delBtn) delBtn.style.display = 'none';
+    }
+  } catch (err) {
+    console.error('Error loading YouTube token status:', err);
+  }
+}
+
+function toggleYtTokenPasteBox() {
+  const box = document.getElementById('yt-token-paste-box');
+  if (box) {
+    box.style.display = box.style.display === 'none' ? 'block' : 'none';
+  }
+}
+
+async function handleYtTokenFileUpload(input) {
+  const file = input.files && input.files[0];
+  if (!file) return;
+
+  const formData = new FormData();
+  formData.append('token_file', file);
+
+  try {
+    const res = await fetch('/api/youtube_token', {
+      method: 'POST',
+      body: formData
+    });
+    const data = await res.json();
+    if (res.ok && data.status === 'ok') {
+      alert('🎉 YouTube authorization token uploaded successfully! You can now publish to YouTube directly.');
+      loadYtTokenStatus();
+    } else {
+      alert(`Upload failed: ${data.error || 'Unknown error'}`);
+    }
+  } catch (err) {
+    alert(`Upload network error: ${err.message}`);
+  } finally {
+    input.value = '';
+  }
+}
+
+async function submitPastedYtToken() {
+  const content = document.getElementById('yt-token-paste-content')?.value.trim();
+  if (!content) {
+    alert('Please paste the contents of your youtube_token.json file.');
+    return;
+  }
+
+  try {
+    const res = await apiFetch('/api/youtube_token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: content })
+    });
+    const data = await res.json();
+    if (res.ok && data.status === 'ok') {
+      alert('🎉 YouTube authorization saved successfully!');
+      document.getElementById('yt-token-paste-content').value = '';
+      toggleYtTokenPasteBox();
+      loadYtTokenStatus();
+    } else {
+      alert(`Failed to save token: ${data.error || 'Unknown error'}`);
+    }
+  } catch (err) {
+    alert(`Error: ${err.message}`);
+  }
+}
+
+async function deleteYtTokenFile() {
+  if (!confirm('Are you sure you want to remove the stored YouTube token? Direct publishing will be disabled.')) {
+    return;
+  }
+  try {
+    const res = await apiFetch('/api/youtube_token', { method: 'DELETE' });
+    const data = await res.json();
+    if (res.ok && data.status === 'ok') {
+      alert('YouTube token removed.');
+      loadYtTokenStatus();
+    } else {
+      alert(`Failed: ${data.error || 'Unknown error'}`);
+    }
+  } catch (err) {
+    alert(`Error: ${err.message}`);
+  }
+}
+
 

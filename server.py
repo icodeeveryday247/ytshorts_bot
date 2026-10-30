@@ -710,6 +710,92 @@ async def handle_cookies_download(request: web.Request) -> web.Response:
         return web.Response(text="No cookies file uploaded", status=404)
     return web.FileResponse(config.COOKIES_FILE, headers={"Content-Disposition": 'attachment; filename="cookies.txt"'})
 
+# ==================== YouTube Channel OAuth Token Endpoints ====================
+
+def _parse_youtube_token_info() -> dict:
+    if not config.YOUTUBE_TOKEN_FILE.exists():
+        env_tok = os.getenv("YOUTUBE_TOKEN_JSON", "").strip()
+        if env_tok:
+            try:
+                data = json.loads(env_tok)
+                client_id = data.get("client_id", "")
+                masked = (client_id[:12] + "..." + client_id[-10:]) if len(client_id) > 25 else client_id
+                return {
+                    "authorized": True,
+                    "source": "environment",
+                    "client_id": masked,
+                    "expiry": data.get("expiry"),
+                    "has_refresh_token": bool(data.get("refresh_token")),
+                    "modified": "Via Render Environment"
+                }
+            except Exception:
+                pass
+        return {"authorized": False}
+    try:
+        stat = config.YOUTUBE_TOKEN_FILE.stat()
+        text = config.YOUTUBE_TOKEN_FILE.read_text(encoding="utf-8", errors="ignore")
+        data = json.loads(text)
+        client_id = data.get("client_id", "")
+        masked = (client_id[:12] + "..." + client_id[-10:]) if len(client_id) > 25 else client_id
+        return {
+            "authorized": True,
+            "source": "file",
+            "client_id": masked,
+            "expiry": data.get("expiry"),
+            "has_refresh_token": bool(data.get("refresh_token")),
+            "modified": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(stat.st_mtime))
+        }
+    except Exception as e:
+        logger.error(f"Error parsing youtube_token.json: {e}")
+        return {"authorized": False, "error": str(e)}
+
+async def handle_youtube_token_get(request: web.Request) -> web.Response:
+    return web.json_response(_parse_youtube_token_info())
+
+async def handle_youtube_token_post(request: web.Request) -> web.Response:
+    content = ""
+    if request.content_type.startswith("multipart/form-data"):
+        reader = await request.multipart()
+        field = await reader.next()
+        if field:
+            raw_bytes = await field.read()
+            content = raw_bytes.decode("utf-8", errors="ignore")
+    else:
+        try:
+            data = await request.json()
+            content = data.get("content", "")
+        except Exception:
+            raw = await request.read()
+            content = raw.decode("utf-8", errors="ignore")
+
+    content = content.strip()
+    if not content:
+        return web.json_response({"error": "Empty YouTube token content"}, status=400)
+
+    try:
+        token_dict = json.loads(content)
+        if not ("token" in token_dict or "refresh_token" in token_dict):
+            return web.json_response({"error": "Invalid format: missing token or refresh_token keys in JSON"}, status=400)
+
+        config.YOUTUBE_TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+        config.YOUTUBE_TOKEN_FILE.write_text(json.dumps(token_dict, indent=2), encoding="utf-8")
+        info = _parse_youtube_token_info()
+        logger.info(f"🔴 Successfully saved youtube_token.json (Client ID: {info.get('client_id')})")
+        return web.json_response({"status": "ok", "message": "YouTube token saved successfully", "info": info})
+    except Exception as e:
+        logger.error(f"Failed to save youtube_token.json: {e}")
+        return web.json_response({"error": f"Failed to save YouTube token: {str(e)}"}, status=500)
+
+async def handle_youtube_token_delete(request: web.Request) -> web.Response:
+    if config.YOUTUBE_TOKEN_FILE.exists():
+        try:
+            config.YOUTUBE_TOKEN_FILE.unlink(missing_ok=True)
+            logger.info("🔴 Removed youtube_token.json")
+            return web.json_response({"status": "ok", "message": "youtube_token.json removed"})
+        except Exception as e:
+            return web.json_response({"error": str(e)}, status=500)
+    return web.json_response({"status": "ok", "message": "No youtube_token.json file present"})
+
 # ==================== Social Monitor & Approval Endpoints ====================
 
 async def handle_monitor_settings_get(request: web.Request) -> web.Response:
@@ -1123,6 +1209,11 @@ def create_app() -> web.Application:
     app.router.add_post("/api/cookies", handle_cookies_post)
     app.router.add_delete("/api/cookies", handle_cookies_delete)
     app.router.add_get("/api/cookies/download", handle_cookies_download)
+
+    # YouTube Channel OAuth Token API
+    app.router.add_get("/api/youtube_token", handle_youtube_token_get)
+    app.router.add_post("/api/youtube_token", handle_youtube_token_post)
+    app.router.add_delete("/api/youtube_token", handle_youtube_token_delete)
 
     app.router.add_static("/", config.WEBAPP_DIR)
     return app
