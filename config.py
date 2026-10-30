@@ -22,7 +22,7 @@ WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "shorts_studio_secure_key_2026")
 COBALT_API_URL = os.getenv("COBALT_API_URL", "").rstrip("/")
 COBALT_API_KEY = os.getenv("COBALT_API_KEY", "")
 COBALT_INSTANCES = [x.strip() for x in os.getenv("COBALT_INSTANCES", "").split(",") if x.strip()]
-COBALT_TIMEOUT = int(os.getenv("COBALT_TIMEOUT", "6"))
+COBALT_TIMEOUT = int(os.getenv("COBALT_TIMEOUT", "25"))
 
 # Telegram & Gemini Credentials
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")

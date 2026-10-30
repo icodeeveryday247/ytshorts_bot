@@ -164,6 +164,23 @@ def probe_source(url: str) -> SourceInfo:
 
     except Exception as e:
         logger.error(f"Error probing source {canonical_url}: {e}")
+        err_str = str(e)
+        if "blocked from accessing" in err_str.lower() or "ip address is blocked" in err_str.lower() or "bot" in err_str.lower():
+            logger.warning(f"Cloud IP block detected probing {canonical_url}. Activating graceful fallback.")
+            creator = "Social Creator"
+            m_user = re.search(r"@([a-zA-Z0-9_.-]+)", canonical_url)
+            if m_user:
+                creator = f"@{m_user.group(1)}"
+            return SourceInfo(
+                ok=True,
+                license="Social / Fair Use",
+                title=f"Social Clip ({creator})",
+                creator=creator,
+                url=canonical_url,
+                duration=60.0,
+                is_licensed_source=False,
+                description="Notice: Stream metadata inspected via graceful fallback. Cloud host IP is restricted by platform anti-bot; if download fails, upload your cookies.txt in the WebApp."
+            )
         return SourceInfo(False, f"Could not inspect video stream ({e})")
 
 
@@ -336,19 +353,32 @@ def download_clip(source_url: str, out_dir: Path, start: int = None, end: int = 
         if config.COOKIES_FILE.exists():
             opts['cookiefile'] = str(config.COOKIES_FILE)
 
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            if log_fn:
-                log_fn("Extracting stream metadata and downloading formats...")
-            info = ydl.extract_info(canonical_url, download=True)
-            if info:
-                meta_dict = {
-                    "title": info.get("title", ""),
-                    "description": (info.get("description") or "")[:400],
-                    "track": info.get("track") or "",
-                    "artist": info.get("artist") or "",
-                    "uploader": info.get("uploader", ""),
-                    "tags": info.get("tags") or []
-                }
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                if log_fn:
+                    log_fn("Extracting stream metadata and downloading formats...")
+                info = ydl.extract_info(canonical_url, download=True)
+                if info:
+                    meta_dict = {
+                        "title": info.get("title", ""),
+                        "description": (info.get("description") or "")[:400],
+                        "track": info.get("track") or "",
+                        "artist": info.get("artist") or "",
+                        "uploader": info.get("uploader", ""),
+                        "tags": info.get("tags") or []
+                    }
+        except Exception as dl_err:
+            err_msg = str(dl_err)
+            if "blocked from accessing" in err_msg.lower() or "ip address is blocked" in err_msg.lower():
+                user_msg = (
+                    "TikTok blocked Render cloud host IP. "
+                    "To download: Upload your session 'cookies.txt' in the WebApp (Cloud Scraper Session Cookies section) "
+                    "or download the clip locally and use Direct Upload."
+                )
+                if log_fn:
+                    log_fn(f"❌ {user_msg}")
+                raise RuntimeError(user_msg) from dl_err
+            raise
 
     # Locate downloaded raw file
     found_raw = None

@@ -842,6 +842,166 @@ async function startGeneration() {
   }
 }
 
+async function pollJobStatus(jobId) {
+  const modal = document.getElementById('modal-process');
+  const title = document.getElementById('process-title');
+  const status = document.getElementById('process-status');
+  const fill = document.getElementById('progress-bar-fill');
+  const pct = document.getElementById('progress-percent');
+  const logBox = document.getElementById('process-live-logs');
+
+  const interval = setInterval(async () => {
+    try {
+      const res = await apiFetch(`/api/status/${jobId}`);
+      if (!res.ok) return;
+      const data = await res.json();
+
+      if (data.render_pct) {
+        fill.style.width = `${data.render_pct}%`;
+        pct.textContent = `${data.render_pct}%`;
+      }
+
+      if (data.logs && data.logs.length && logBox) {
+        logBox.textContent = data.logs.slice(-10).join('\n');
+        const container = document.getElementById('process-log-container');
+        if (container) container.scrollTop = container.scrollHeight;
+      }
+
+      if (data.step === 'ingest' || data.step === 'downloading') {
+        title.textContent = 'Downloading Media';
+        status.textContent = data.last_log || 'Fetching source stream from video link...';
+        document.getElementById('step-upload')?.classList.add('active');
+      } else if (data.step === 'script') {
+        title.textContent = 'Gemini Multimodal Analysis';
+        status.textContent = data.last_log || 'Identifying movie/actors & crafting viral script...';
+        document.getElementById('step-upload')?.classList.remove('active');
+        document.getElementById('step-upload')?.classList.add('done');
+        document.getElementById('step-ai')?.classList.add('active');
+      } else if (data.step === 'tts') {
+        title.textContent = 'Neural Voiceover Synthesis';
+        status.textContent = data.last_log || 'Generating voice with outro engagement hook...';
+        document.getElementById('step-ai')?.classList.remove('active');
+        document.getElementById('step-ai')?.classList.add('done');
+        document.getElementById('step-tts')?.classList.add('active');
+      } else if (data.step === 'render') {
+        title.textContent = currentVideoFormat === 'long' ? 'FFmpeg 16:9 Landscape Cinema Render' : 'FFmpeg 9:16 Adaptive Render';
+        status.textContent = data.last_log || (currentVideoFormat === 'long' ? 'Preserving original audio & applying cinema grading...' : 'Dynamic audio ducking & burning safe-zone captions...');
+        document.getElementById('step-tts')?.classList.remove('active');
+        document.getElementById('step-tts')?.classList.add('done');
+        document.getElementById('step-render')?.classList.add('active');
+      } else if (data.status === 'success') {
+        clearInterval(interval);
+        fill.style.width = '100%';
+        pct.textContent = '100%';
+        document.getElementById('step-render')?.classList.remove('active');
+        document.getElementById('step-render')?.classList.add('done');
+        modal.classList.remove('active');
+
+        if (tg?.HapticFeedback) {
+          tg.HapticFeedback.notificationOccurred('success');
+        }
+
+        await displayResult(data);
+      } else if (data.status === 'error') {
+        clearInterval(interval);
+        modal.classList.remove('active');
+        alert(`Render Error: ${data.error || 'Pipeline execution failed'}`);
+      }
+    } catch (e) {
+      console.error('Polling error', e);
+    }
+  }, 1200);
+}
+
+async function displayResult(data) {
+  document.getElementById('section-result').style.display = 'block';
+  const player = document.getElementById('result-player');
+  const dlBtn = document.getElementById('btn-download');
+
+  const cleanTitle = data.title || (currentVideoFormat === 'long' ? 'Cinematic Video' : 'Untitled Short #Shorts');
+  const titleEl = document.getElementById('result-title');
+  if (titleEl) titleEl.textContent = cleanTitle;
+
+  const scriptEl = document.getElementById('result-script');
+  if (scriptEl) scriptEl.textContent = data.narration || '(Visual Retouch Only)';
+
+  // Meta Badges
+  const isGist = data.content_type === 'gist';
+  const topicLabel = isGist ? '🔥 Topic' : '🍿 Movie';
+  const badgeMovie = document.getElementById('badge-movie');
+  if (badgeMovie) {
+    badgeMovie.textContent = `${topicLabel}: ${data.topic_title || data.movie_title || 'Auto-Detected'}`;
+  }
+  const badgeMusic = document.getElementById('badge-music');
+  if (badgeMusic) {
+    badgeMusic.textContent = `🎵 Music: ${data.music_track || 'Original Audio'}`;
+  }
+
+  // Full Description & Disclaimer
+  const descEl = document.getElementById('result-desc');
+  if (descEl) descEl.textContent = data.description || '';
+
+  window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+
+  // Stream video via Blob with ngrok bypass header to prevent iOS Safari ERR_NGROK_6024
+  try {
+    const res = await apiFetch(data.video_url);
+    if (res.ok) {
+      const blob = await res.blob();
+      const localUrl = URL.createObjectURL(blob);
+      player.src = localUrl;
+      dlBtn.href = localUrl;
+      dlBtn.download = cleanTitle.replace(/[^\w\s-]/g, '').trim() + '.mp4';
+      player.load();
+      player.play().catch(() => {});
+    } else {
+      player.src = data.video_url;
+      dlBtn.href = data.video_url;
+    }
+  } catch (err) {
+    console.warn('Blob stream fallback:', err);
+    player.src = data.video_url;
+    dlBtn.href = data.video_url;
+  }
+}
+
+async function uploadToYouTube() {
+  if (!currentJobId) return;
+  const btn = document.getElementById('btn-youtube-upload');
+  if (btn) btn.textContent = '🚀 Uploading to YouTube...';
+  try {
+    const res = await apiFetch(`/api/youtube_upload/${currentJobId}`, { method: 'POST' });
+    const data = await res.json();
+    if (data.status === 'success') {
+      alert(`🎉 Successfully uploaded to YouTube!\nWatch Short: ${data.video_url}\n(Saved as ${data.privacy} for review)`);
+    } else {
+      alert(`YouTube Notice: ${data.message || 'Upload did not complete'}`);
+    }
+  } catch (e) {
+    alert(`Upload error: ${e.message}`);
+  } finally {
+    if (btn) btn.textContent = '📤 Upload Directly to YouTube';
+  }
+}
+
+function copyText(elemId) {
+  const elem = document.getElementById(elemId);
+  if (!elem) return;
+  const text = elem.textContent;
+  navigator.clipboard.writeText(text);
+  if (tg?.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
+  alert('Copied to clipboard!');
+}
+
+function resetStudio() {
+  document.getElementById('section-result').style.display = 'none';
+  const trimSec = document.getElementById('section-trim');
+  if (trimSec) trimSec.style.display = 'none';
+  selectedFile = null;
+  currentJobId = null;
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
 // ==================== Visual Catalog & Series Browser Modal Engine ====================
 let currentCatalogItems = [];
 let selectedCatalogItemIds = new Set();
