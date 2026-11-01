@@ -370,11 +370,18 @@ def download_clip(source_url: str, out_dir: Path, start: int = None, end: int = 
         except Exception as dl_err:
             err_msg = str(dl_err)
             if "blocked from accessing" in err_msg.lower() or "ip address is blocked" in err_msg.lower():
-                user_msg = (
-                    "TikTok blocked Render cloud host IP. "
-                    "To download: Upload your session 'cookies.txt' in the WebApp (Cloud Scraper Session Cookies section) "
-                    "or download the clip locally and use Direct Upload."
-                )
+                if config.COOKIES_FILE.exists():
+                    user_msg = (
+                        "TikTok returned code 10204 with cookies active. "
+                        "This video appears to be deleted, private/friends-only, or region-restricted by the creator. "
+                        "Please test with a public, active TikTok video link or use Direct Upload."
+                    )
+                else:
+                    user_msg = (
+                        "TikTok blocked Render cloud host IP. "
+                        "To download: Upload your session 'cookies.txt' in the WebApp (Cloud Scraper Session Cookies section) "
+                        "or download the clip locally and use Direct Upload."
+                    )
                 if log_fn:
                     log_fn(f"❌ {user_msg}")
                 raise RuntimeError(user_msg) from dl_err

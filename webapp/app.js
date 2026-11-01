@@ -1246,6 +1246,14 @@ async function loadCookiesStatus() {
       if (dateEl) dateEl.textContent = `Updated: ${data.modified}`;
       if (dlBtn) dlBtn.style.display = 'inline-flex';
       if (delBtn) delBtn.style.display = 'inline-flex';
+
+      const linkBanner = document.getElementById('link-cookies-banner');
+      const linkBannerText = document.getElementById('link-cookies-banner-text');
+      if (linkBanner) {
+        linkBanner.style.display = 'flex';
+        const platList = data.social_platforms && data.social_platforms.length ? data.social_platforms.join(', ') : 'TikTok';
+        if (linkBannerText) linkBannerText.textContent = `Cloud Session Cookies: Active (${platList}) • Applies to all pasted links`;
+      }
     } else {
       if (badge) {
         badge.textContent = '⚠️ No Cookies';
@@ -1255,6 +1263,9 @@ async function loadCookiesStatus() {
       if (infoBox) infoBox.style.display = 'none';
       if (dlBtn) dlBtn.style.display = 'none';
       if (delBtn) delBtn.style.display = 'none';
+
+      const linkBanner = document.getElementById('link-cookies-banner');
+      if (linkBanner) linkBanner.style.display = 'none';
     }
   } catch (err) {
     console.error('Error loading cookies status:', err);
