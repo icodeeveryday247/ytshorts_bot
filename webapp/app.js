@@ -859,7 +859,7 @@ async function pollJobStatus(jobId) {
       if (!res.ok) return;
       const data = await res.json();
 
-      if (data.render_pct) {
+      if (data.render_pct !== undefined && data.render_pct > 0) {
         fill.style.width = `${data.render_pct}%`;
         pct.textContent = `${data.render_pct}%`;
       }
@@ -874,24 +874,41 @@ async function pollJobStatus(jobId) {
         title.textContent = 'Downloading Media';
         status.textContent = data.last_log || 'Fetching source stream from video link...';
         document.getElementById('step-upload')?.classList.add('active');
+        fill.style.width = '25%';
+        pct.textContent = '25%';
       } else if (data.step === 'script') {
         title.textContent = 'Gemini Multimodal Analysis';
         status.textContent = data.last_log || 'Identifying movie/actors & crafting viral script...';
         document.getElementById('step-upload')?.classList.remove('active');
         document.getElementById('step-upload')?.classList.add('done');
         document.getElementById('step-ai')?.classList.add('active');
+        fill.style.width = '45%';
+        pct.textContent = '45%';
       } else if (data.step === 'tts') {
         title.textContent = 'Neural Voiceover Synthesis';
         status.textContent = data.last_log || 'Generating voice with outro engagement hook...';
+        document.getElementById('step-upload')?.classList.add('done');
         document.getElementById('step-ai')?.classList.remove('active');
         document.getElementById('step-ai')?.classList.add('done');
         document.getElementById('step-tts')?.classList.add('active');
+        fill.style.width = '60%';
+        pct.textContent = '60%';
       } else if (data.step === 'render') {
-        title.textContent = currentVideoFormat === 'long' ? 'FFmpeg 16:9 Landscape Cinema Render' : 'FFmpeg 9:16 Adaptive Render';
-        status.textContent = data.last_log || (currentVideoFormat === 'long' ? 'Preserving original audio & applying cinema grading...' : 'Dynamic audio ducking & burning safe-zone captions...');
-        document.getElementById('step-tts')?.classList.remove('active');
+        document.getElementById('step-upload')?.classList.add('done');
+        document.getElementById('step-ai')?.classList.add('done');
         document.getElementById('step-tts')?.classList.add('done');
         document.getElementById('step-render')?.classList.add('active');
+        title.textContent = currentVideoFormat === 'long' ? 'FFmpeg 16:9 Cinema Render' : 'FFmpeg 9:16 Adaptive Render';
+        
+        if (data.render_pct && data.render_pct > 0) {
+          status.textContent = data.last_log || 'Rendering frames with safe-zone audio ducking...';
+          fill.style.width = `${data.render_pct}%`;
+          pct.textContent = `${data.render_pct}%`;
+        } else {
+          status.textContent = 'In CPU Queue: Waiting for active render slot...';
+          fill.style.width = '70%';
+          pct.textContent = '70%';
+        }
       } else if (data.status === 'success') {
         clearInterval(interval);
         fill.style.width = '100%';
