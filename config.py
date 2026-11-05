@@ -13,6 +13,15 @@ WORK_DIR.mkdir(parents=True, exist_ok=True)
 WEBAPP_DIR.mkdir(parents=True, exist_ok=True)
 OBSIDIAN_VAULT_DIR.mkdir(parents=True, exist_ok=True)
 
+# InsForge Cloud Backend & Storage
+INSFORGE_PROJECT_ID = os.getenv("INSFORGE_PROJECT_ID", "5c799329-be41-41dd-98a7-9875323cff20")
+INSFORGE_HOST = os.getenv("INSFORGE_HOST", "https://zy434zs8.us-east.insforge.app")
+INSFORGE_API_KEY = os.getenv("INSFORGE_API_KEY", "")
+INSFORGE_DATABASE_URL = os.getenv("INSFORGE_DATABASE_URL", "")
+INSFORGE_STORAGE_BUCKET = os.getenv("INSFORGE_STORAGE_BUCKET", "shorts-media")
+INSFORGE_S3_ACCESS_KEY = os.getenv("INSFORGE_S3_ACCESS_KEY", "")
+INSFORGE_S3_SECRET_KEY = os.getenv("INSFORGE_S3_SECRET_KEY", "")
+
 # n8n Cloud Configuration
 N8N_URL = os.getenv("N8N_URL", "https://jaydenspark.app.n8n.cloud/")
 N8N_API_KEY = os.getenv("N8N_API_KEY", "")

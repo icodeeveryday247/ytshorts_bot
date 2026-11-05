@@ -279,23 +279,25 @@ async def process_detected_post(source: dict, post_meta: dict, bot_app=None) -> 
             voice_file = None
             ass_file = "watermark.ass"
 
-        # 3. Render 9:16 Short
+        # 3. Render 9:16 Short (Guarded by render concurrency semaphore)
         db.update_post(post_id, status="rendering")
-        out_path = await asyncio.to_thread(
-            render.render_short,
-            job_dir=job_dir,
-            clip_filename=clip_path.name,
-            voice_filename=voice_file,
-            subtitles_filename=ass_file,
-            out_filename="short.mp4",
-            mode=preset_key,
-            color_grade="capcut_viral" if preset_key == "gist" else "clean_original",
-            watermark_pos="top",
-            video_format="short",
-            audio_mode=chosen_audio_mode,
-            voice_delay_sec=voice_delay_sec,
-            watermark_style="wide_torso"
-        )
+        from server import RENDER_SEMAPHORE
+        async with RENDER_SEMAPHORE:
+            out_path = await asyncio.to_thread(
+                render.render_short,
+                job_dir=job_dir,
+                clip_filename=clip_path.name,
+                voice_filename=voice_file,
+                subtitles_filename=ass_file,
+                out_filename="short.mp4",
+                mode=preset_key,
+                color_grade="capcut_viral" if preset_key == "gist" else "clean_original",
+                watermark_pos="top",
+                video_format="short",
+                audio_mode=chosen_audio_mode,
+                voice_delay_sec=voice_delay_sec,
+                watermark_style="wide_torso"
+            )
 
         db.update_post(
             post_id,

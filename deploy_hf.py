@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 from huggingface_hub import HfApi, create_repo
 
-def deploy(username: str = "", token: str = "", space_name: str = "shorts-studio"):
+def deploy(username: str = "", token: str = "", space_name: str = "shorts-studio", private: bool = True):
     api = HfApi(token=token)
     if not username:
         user_info = api.whoami()
@@ -13,13 +13,13 @@ def deploy(username: str = "", token: str = "", space_name: str = "shorts-studio
 
     repo_id = f"{username}/{space_name}"
 
-    print(f"1. Creating Space '{repo_id}' (Docker SDK, 16GB RAM)...")
+    print(f"1. Creating Space '{repo_id}' (Docker SDK, Private: {private})...")
     create_repo(
         repo_id=repo_id,
         token=token,
         repo_type="space",
         space_sdk="docker",
-        private=False,
+        private=private,
         exist_ok=True
     )
 

@@ -325,6 +325,7 @@ def download_clip(source_url: str, out_dir: Path, start: int = None, end: int = 
     meta_dict = {}
 
     # Fast-Path: Attempt Cobalt Turbo first
+    range_slicing_active = False
     cobalt_ok, cobalt_meta = download_via_cobalt(canonical_url, raw_file, log_fn=log_fn)
     if cobalt_ok and raw_file.exists() and raw_file.stat().st_size > 10000:
         meta_dict = cobalt_meta
@@ -332,7 +333,7 @@ def download_clip(source_url: str, out_dir: Path, start: int = None, end: int = 
         # Fallback to hardened yt-dlp extractor
         opts = {
             "outtmpl": raw_template,
-            "format": "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
+            "format": "bestvideo[height<=1080][fps<=30]+bestaudio/best[height<=1080]/best",
             "merge_output_format": "mp4",
             "quiet": False,
             "no_warnings": False,
@@ -340,15 +341,30 @@ def download_clip(source_url: str, out_dir: Path, start: int = None, end: int = 
             "socket_timeout": 25,
             "retries": 3,
             "fragment_retries": 3,
+            "concurrent_fragment_downloads": 4,
+            "buffersize": 1024 * 1024,
             "http_headers": UA,
             "logger": YtDlpLogger(log_fn),
             # Bypass YouTube bot-checks on cloud hosts like Render
             "extractor_args": {
                 "youtube": {
-                    "player_client": ["android", "ios", "web"]
+                    "player_client": ["android", "ios", "mweb", "web"]
                 }
             }
         }
+
+        # Direct HTTP range streaming: download ONLY the requested 15-60s window instead of the full gigabyte file!
+        if start is not None and end is not None and end > start:
+            try:
+                opts["download_ranges"] = download_range_func(None, [(start, end)])
+                opts["force_keyframes_at_cuts"] = True
+                range_slicing_active = True
+                if log_fn:
+                    log_fn(f"⚡ Range Turbo Active: Streaming only requested window ({start}s - {end}s)...")
+            except Exception as e:
+                logger.warning(f"Failed to enable yt-dlp download_ranges: {e}")
+                range_slicing_active = False
+
         # Attach browser session cookies for platforms that require auth (TikTok, Twitter/X)
         if config.COOKIES_FILE.exists():
             opts['cookiefile'] = str(config.COOKIES_FILE)
@@ -420,6 +436,16 @@ def download_clip(source_url: str, out_dir: Path, start: int = None, end: int = 
     # Apply fast, reliable FFmpeg slicing if start and end are requested
     if start is not None and end is not None:
         target_clip = out_dir / "source.mp4"
+
+        # If Range Turbo already downloaded the exact slice directly, bypass secondary slicing
+        if range_slicing_active and raw_file.exists() and raw_file.stat().st_size > 1000:
+            logger.info("Range Turbo already downloaded the precise slice. Finalizing target clip...")
+            if raw_file != target_clip:
+                if target_clip.exists():
+                    target_clip.unlink()
+                raw_file.rename(target_clip)
+            return target_clip, meta_dict
+
         slice_msg = f"Slicing clip from {start}s to {end}s using FFmpeg..."
         logger.info(slice_msg)
         if log_fn:

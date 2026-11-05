@@ -53,9 +53,11 @@ def extract_sampled_frames(video_path: Path, out_dir: Path, max_frames: int = 3)
     """Extracts keyframe thumbnail images using ffmpeg for Gemini multimodal inspection."""
     frames = []
     try:
+        from pipeline import render
+        ffmpeg_bin = render.get_ffmpeg_bin()
         frame_pattern = str(out_dir / "gemini_frame_%02d.jpg")
         cmd = [
-            "ffmpeg", "-y", "-i", str(video_path),
+            ffmpeg_bin, "-y", "-i", str(video_path),
             "-vf", "select='not(mod(n\\,90))',scale=640:-1",
             "-vframes", str(max_frames),
             frame_pattern
@@ -274,3 +276,48 @@ Return ONLY a JSON object:
 
     logger.warning("All Gemini model attempts exhausted or timed out; proceeding with curated fallback script.")
     return fallback
+
+
+def find_viral_hook(transcript: str, target_duration: int = 45) -> dict:
+    """
+    Autonomous Viral Hook & Highlight Finder (BestofAI Opus Clip / Clipfly pattern).
+    Uses Gemini to analyze long video transcripts and identify the exact 30-55s timestamp
+    window with the highest retention hook score for TikTok/YouTube Shorts.
+    """
+    if not config.GEMINI_API_KEY or not transcript:
+        return {"start_sec": 0, "end_sec": min(target_duration, 55), "hook_score": 7.0, "hook_line": "Check out this clip!"}
+
+    client = genai.Client(api_key=config.GEMINI_API_KEY)
+    prompt = (
+        f"You are a viral YouTube Shorts editor (like Opus Clip). Analyze this transcript from a video:\n\n"
+        f"\"\"\"{transcript[:8000]}\"\"\"\n\n"
+        f"Identify the single most viral {target_duration}-second clip that has an irresistible opening hook, "
+        f"high emotional intensity, or a satisfying payoff. Return strictly a JSON object with schema:\n"
+        f"{{\n"
+        f"  \"start_sec\": <number, approximate start in seconds>,\n"
+        f"  \"end_sec\": <number, approximate end in seconds>,\n"
+        f"  \"hook_line\": \"<first captivating sentence spoken>\",\n"
+        f"  \"hook_score\": <number between 1.0 and 10.0>,\n"
+        f"  \"reason\": \"<1 sentence explanation of why this goes viral>\"\n"
+        f"}}"
+    )
+
+    for model_name in config.GEMINI_MODELS:
+        try:
+            resp = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    temperature=0.3
+                )
+            )
+            if resp.text:
+                data = json.loads(resp.text)
+                logger.info(f"🎯 AI Viral Hook located: {data.get('start_sec')}s - {data.get('end_sec')}s (Score: {data.get('hook_score')}/10)")
+                return data
+        except Exception as e:
+            logger.warning(f"Hook extraction failed with {model_name}: {e}")
+            continue
+
+    return {"start_sec": 0, "end_sec": target_duration, "hook_score": 7.5, "hook_line": "Watch what happens next!"}

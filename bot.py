@@ -1193,7 +1193,7 @@ async def run_chat_job(app: Application, status_msg, job_id: str, preset_key: st
         ]])
 
         with open(out_path, "rb") as video_file:
-            await status_msg.message.reply_video(
+            await status_msg.reply_video(
                 video=video_file,
                 caption=caption_header[:1024],
                 parse_mode="Markdown",

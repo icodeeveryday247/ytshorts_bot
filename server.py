@@ -1,5 +1,6 @@
 """Asynchronous HTTP Web Server powering Telegram Mini App & High-Capacity Uploads."""
 import os
+import json
 import uuid
 import time
 import asyncio

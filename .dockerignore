@@ -10,3 +10,10 @@ __pycache__/
 .env
 .system_generated/
 *.log
+*.db
+*.sqlite*
+client_secret.json
+youtube_token.json
+cookies.txt
+legacy/
+yt_shorts_vault/.obsidian/

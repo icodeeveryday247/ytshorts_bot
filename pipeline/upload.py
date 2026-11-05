@@ -1,4 +1,6 @@
 """YouTube Data API Shorts Uploader with quota safety and OAuth refresh."""
+import os
+import json
 import logging
 from pathlib import Path
 from googleapiclient.discovery import build

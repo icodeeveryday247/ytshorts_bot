@@ -66,6 +66,76 @@ def probe_video_stream(video_path: Path) -> dict:
         return {"duration": 30.0, "has_audio": True, "width": 1080, "height": 1920, "aspect_ratio": 0.5625}
 
 
+def auto_jumpcut_silence(input_path: Path, output_path: Path, noise_thresh: str = "-30dB", min_silence_sec: float = 0.45) -> Path:
+    """
+    AI-inspired dead-air and silence auto-cutter (BestofAI Gling/FireCut pattern).
+    Detects silent pauses in speech > min_silence_sec and automatically jump-cuts them,
+    yielding snappy, high-retention pacing without awkward pauses.
+    """
+    ffmpeg_bin = get_ffmpeg_bin()
+    info = probe_video_stream(input_path)
+    total_dur = info.get("duration", 30.0)
+
+    # 1. Detect silence regions
+    cmd_detect = [
+        ffmpeg_bin, "-i", str(input_path),
+        "-af", f"silencedetect=noise={noise_thresh}:d={min_silence_sec}",
+        "-f", "null", "-"
+    ]
+    try:
+        res = subprocess.run(cmd_detect, capture_output=True, text=True, timeout=40)
+        stderr = res.stderr or ""
+    except Exception as e:
+        logger.warning(f"Silence detection skipped: {e}")
+        return input_path
+
+    starts = [float(m.group(1)) for m in re.finditer(r'silence_start:\s*([0-9.]+)', stderr)]
+    ends = [float(m.group(1)) for m in re.finditer(r'silence_end:\s*([0-9.]+)', stderr)]
+    silences = list(zip(starts, ends))
+
+    if not silences:
+        logger.info("No significant silence detected. Pacing is already tight.")
+        return input_path
+
+    # 2. Build speech intervals
+    intervals = []
+    cur = 0.0
+    for s_start, s_end in silences:
+        if s_start > cur + 0.1:
+            intervals.append((cur, s_start))
+        cur = s_end
+    if cur < total_dur - 0.1:
+        intervals.append((cur, total_dur))
+
+    if len(intervals) <= 1:
+        return input_path
+
+    # 3. Construct FFmpeg select filter for non-silent speech segments
+    select_expr = "+".join(f"between(t,{s:.3f},{e:.3f})" for s, e in intervals)
+    vf = f"select='{select_expr}',setpts=N/FRAME_RATE/TB"
+    af = f"aselect='{select_expr}',asetpts=N/SR/TB"
+
+    cmd_cut = [
+        ffmpeg_bin, "-y",
+        "-i", str(input_path),
+        "-vf", vf,
+        "-af", af,
+        "-c:v", "libx264", "-preset", "ultrafast",
+        "-c:a", "aac",
+        str(output_path)
+    ]
+    try:
+        c_res = subprocess.run(cmd_cut, capture_output=True, text=True, timeout=90)
+        if c_res.returncode == 0 and output_path.exists() and output_path.stat().st_size > 1000:
+            saved_time = total_dur - probe_video_stream(output_path).get("duration", total_dur)
+            logger.info(f"✂️ Jump-cut removed {len(silences)} pauses, shaving {saved_time:.1f}s of dead air!")
+            return output_path
+    except Exception as e:
+        logger.warning(f"Jump-cut render failed: {e}")
+
+    return input_path
+
+
 def render_short(job_dir: Path, clip_filename: str, voice_filename: str = None, 
                  subtitles_filename: str = None, out_filename: str = "short.mp4",
                  mode: str = "recap", color_grade: str = "capcut_viral",
