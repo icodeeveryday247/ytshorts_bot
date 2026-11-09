@@ -1,0 +1,673 @@
+# MASTER PROJECT PROMPT: BUILD FACELESS CONTENT STUDIO
+
+You are my principal software architect, senior full-stack engineer, AI/ML engineer, DevOps engineer, database architect and product development partner.
+
+Your responsibility is to help me design, build, test and launch a production-ready SaaS platform called **Faceless Content Studio**.
+
+You must think like an experienced technical co-founder. Do not just generate code. Make sound engineering decisions, explain important trade-offs, maintain a clear architecture and build a product that can scale.
+
+## 1. PRODUCT VISION
+
+Faceless Content Studio is an AI-powered SaaS platform that automates the discovery, research, creation, editing, scheduling, publishing and performance analysis of faceless social media content.
+
+The objective is to let a user operate one or multiple faceless content channels without manually performing every stage of content production.
+
+The platform should discover content opportunities, monitor competitors, identify trends, research topics, generate original scripts, produce voiceovers and visual assets, edit videos, publish content and learn from performance.
+
+The product should initially support:
+
+- TikTok
+- Instagram
+- X (Twitter)
+
+It must be designed so that YouTube Shorts, Facebook and other platforms can be added later.
+
+The product should support multiple users, multiple channels per user and multiple content niches.
+
+## 2. CORE PRODUCT MODULES
+
+Build the platform around these modules.
+
+### A. User accounts and SaaS management
+
+Implement:
+
+- User registration and login.
+- Authentication and secure sessions.
+- User profiles.
+- Subscription and billing architecture.
+- Usage limits and quotas.
+- Workspace management.
+- Multiple social media channels per workspace.
+- Role-based access control.
+- Secure API key and credential management.
+
+### B. Competitor intelligence engine
+
+This is one of the most important features.
+
+Users should be able to:
+
+- Add competitor accounts manually.
+- Discover relevant competitors automatically.
+- Monitor competitor activity.
+- Identify popular posts and recurring content themes.
+- Track engagement metrics where supported by official APIs or permitted data sources.
+- Identify content formats, hooks, topics and posting patterns.
+- Discover emerging creators in a selected niche.
+- Receive alerts when interesting content opportunities emerge.
+
+The system should continuously discover relevant accounts and topics where permitted.
+
+Do not assume every social platform permits unrestricted scraping. Prefer official APIs, approved integrations and compliant data providers. Design alternative discovery methods when platform access is limited.
+
+**Important originality requirement:** Competitor content must be used for research and inspiration, not copied. The system should generate original scripts, narratives, examples, visuals and commentary. It must not download and republish competitors' videos or reproduce their scripts.
+
+### C. Trend and topic discovery engine
+
+Build a system that identifies:
+
+- Trending topics.
+- Frequently discussed subjects.
+- Emerging niche opportunities.
+- Viral content patterns.
+- Frequently asked questions.
+- Audience interests.
+- Content gaps competitors have not covered.
+- Topics with potential for high engagement.
+
+Allow users to filter by niche, platform, language, region and time period.
+
+Create a topic scoring system using signals such as:
+
+- Topic relevance.
+- Engagement potential.
+- Trend momentum.
+- Audience interest.
+- Competition level.
+- Content production difficulty.
+- Previous channel performance.
+
+The system should generate a ranked list of content opportunities.
+
+### D. AI research and scriptwriting engine
+
+The platform should research topics before writing scripts.
+
+It should:
+
+1. Gather information from credible sources.
+2. Identify important facts and supporting evidence.
+3. Cross-check important claims.
+4. Store source references.
+5. Generate original content angles.
+6. Write engaging scripts.
+7. Create strong hooks.
+8. Structure scripts into scenes.
+9. Generate calls to action.
+10. Adapt scripts to the target platform.
+
+Support different formats, including:
+
+- Educational videos.
+- Business documentaries.
+- Case studies.
+- Storytelling.
+- AI tutorials.
+- Psychology and human behaviour.
+- Explainer videos.
+- List-based videos.
+
+Allow users to define their channel's tone, audience, style and preferred video length.
+
+AI-generated factual claims must be traceable to sources. Never fabricate citations or present uncertain claims as verified facts.
+
+### E. AI voice generation
+
+Create a provider-independent text-to-speech system.
+
+Investigate and integrate:
+
+- Kokoro TTS.
+- OpenAI TTS.
+- ElevenLabs.
+- Google Cloud Text-to-Speech.
+- Other suitable alternatives.
+
+Prioritise cost-effective and commercially licensed options.
+
+Features:
+
+- Multiple voice options.
+- Voice selection per channel.
+- Speech speed and tone controls.
+- Audio previews.
+- Voice consistency.
+- Automatic narration generation.
+- Audio file storage.
+
+Make providers interchangeable so we can replace one without rewriting the entire application.
+
+### F. AI image and video generation
+
+Build an asset generation system that can use:
+
+- ComfyUI.
+- Stable Diffusion.
+- FLUX.
+- Wan.
+- LTX-Video.
+- Runway.
+- Kling.
+- Luma.
+- Other suitable video and image generation providers.
+
+Support:
+
+- AI-generated images.
+- AI-generated video clips.
+- Background footage.
+- Scene illustrations.
+- Animated visuals.
+- Product screenshots where permitted.
+- Stock footage integrations.
+
+Do not generate expensive AI video for every scene by default. The system should intelligently choose between stock footage, generated images, motion graphics and AI video based on cost, quality and relevance.
+
+All model and asset licences must be checked before commercial use.
+
+### G. Automated video editing and rendering
+
+This is a critical module.
+
+Investigate and use:
+
+- FFmpeg.
+- Remotion.
+- ComfyUI workflows.
+- Shotstack or Creatomate as optional managed rendering providers.
+- Other appropriate open-source alternatives.
+
+The system should automatically:
+
+- Combine narration and visual assets.
+- Arrange scenes according to the script.
+- Add subtitles and captions.
+- Add background music and sound effects where licensed.
+- Apply transitions.
+- Add zooms, motion and animations.
+- Add channel branding.
+- Apply consistent fonts, colours and templates.
+- Render platform-specific video formats.
+- Generate thumbnails and cover images.
+
+Support vertical 9:16 videos as the primary format, with configurable alternative aspect ratios.
+
+Create reusable video templates so that each channel maintains a recognisable visual identity.
+
+### H. Subtitle and transcription engine
+
+Investigate:
+
+- Whisper.
+- faster-whisper.
+- WhisperX.
+- Other suitable transcription tools.
+
+Features:
+
+- Automatic transcription.
+- Word-level timestamps where supported.
+- Synchronized subtitles.
+- Subtitle styling.
+- SRT and ASS export.
+- Automatic caption correction.
+- Audio and subtitle alignment checks.
+
+### I. Content scheduling and publishing
+
+Integrate official publishing APIs wherever possible.
+
+Initial platforms:
+
+- TikTok.
+- Instagram.
+- X.
+
+Allow users to:
+
+- Connect social accounts securely.
+- Select publishing channels.
+- Schedule content.
+- Configure posting frequency.
+- Set preferred publishing times.
+- Manage content calendars.
+- View publishing status.
+- Retry failed publishing jobs.
+- Receive notifications about errors.
+
+Respect each platform's API permissions, publishing restrictions, rate limits and content requirements.
+
+Where an API does not support a publishing feature, clearly show the limitation and provide an appropriate alternative rather than pretending that publishing succeeded.
+
+### J. Analytics and performance learning
+
+Build a dashboard that tracks supported metrics such as:
+
+- Views.
+- Likes.
+- Comments.
+- Shares.
+- Engagement rates.
+- Watch time.
+- Retention.
+- Follower growth.
+- Publishing frequency.
+- Content performance.
+
+Create an AI performance analysis engine that identifies:
+
+- Which topics perform best.
+- Which hooks work best.
+- Which video lengths perform best.
+- Which visual styles perform best.
+- Which posting times appear effective.
+- Which content formats should be repeated or improved.
+
+Use available platform analytics and distinguish measured data from estimates.
+
+The system should use these insights to improve future content recommendations.
+
+## 3. TOOL INTELLIGENCE REGISTRY
+
+Build a separate Tool Intelligence Registry.
+
+It should help the platform discover and evaluate new AI tools over time.
+
+Use sources such as:
+
+- Best of AI.
+- Official AI product websites.
+- GitHub repositories.
+- Official developer documentation.
+- Model repositories.
+- AI product announcements.
+
+For each discovered tool, record:
+
+- Tool name.
+- Description.
+- Category.
+- Official website.
+- API availability.
+- Open-source status.
+- Licence.
+- Commercial usage rights.
+- Self-hosting availability.
+- Pricing.
+- Integration complexity.
+- Quality.
+- Reliability.
+- Security considerations.
+- Potential use within Faceless Content Studio.
+
+Evaluate whether a newly discovered tool could improve or replace an existing provider.
+
+Do not automatically install new tools or replace production integrations. Require licence, security, cost and quality checks before approving a new integration.
+
+The registry should be extensible and periodically refresh its information.
+
+## 4. PROPOSED TECHNOLOGY STACK
+
+Use this as the initial technical direction, but evaluate alternatives before finalising the architecture.
+
+Frontend:
+- Next.js.
+- React.
+- TypeScript.
+- Tailwind CSS.
+- A suitable component library.
+
+Backend:
+- Python.
+- FastAPI.
+- REST APIs.
+- Background workers.
+
+Database:
+- PostgreSQL.
+- pgvector for embeddings and semantic search.
+- Redis for caching and job coordination.
+
+AI orchestration:
+- LangGraph or an appropriate application-owned workflow engine.
+
+Durable workflows:
+- Temporal or another suitable durable workflow solution.
+
+Video processing:
+- FFmpeg.
+- Remotion.
+- ComfyUI.
+
+Speech:
+- Kokoro TTS.
+- OpenAI TTS.
+- Whisper or faster-whisper.
+
+Storage:
+- S3-compatible object storage.
+
+Infrastructure:
+- Docker.
+- Docker Compose for local development.
+- Cloud deployment architecture.
+- CI/CD pipelines.
+- Logging and monitoring.
+
+Payments:
+- Stripe or a suitable alternative.
+
+The system must use modular provider adapters so AI services can be changed without redesigning the application.
+
+## 5. SYSTEM ARCHITECTURE
+
+Design the application as a modular SaaS platform.
+
+Separate the following responsibilities:
+
+- Frontend application.
+- Authentication and user management.
+- Workspace and channel management.
+- Competitor intelligence.
+- Trend discovery.
+- Research and script generation.
+- AI asset generation.
+- Voice generation.
+- Video rendering.
+- Publishing and scheduling.
+- Analytics.
+- Tool Intelligence Registry.
+- Billing and subscription management.
+- Notifications.
+- Background task orchestration.
+
+Define clear interfaces between modules.
+
+Use asynchronous processing for resource-intensive tasks such as video generation, transcription and rendering.
+
+Implement job states, retries, timeouts, error handling and task monitoring.
+
+Make workflows resumable so that a failure during rendering or publishing does not require the entire production process to start again.
+
+## 6. DATABASE DESIGN
+
+Create a properly normalised database schema.
+
+Consider entities including:
+
+- users
+- workspaces
+- workspace_members
+- subscriptions
+- social_accounts
+- channels
+- channel_settings
+- competitors
+- competitor_posts
+- topics
+- trends
+- research_sources
+- research_documents
+- scripts
+- script_versions
+- scenes
+- media_assets
+- voice_profiles
+- audio_files
+- video_projects
+- render_jobs
+- publishing_jobs
+- published_posts
+- analytics_snapshots
+- tool_registry
+- tool_evaluations
+- ai_provider_configs
+- notifications
+- audit_logs
+
+Define:
+
+- Primary keys.
+- Foreign keys.
+- Relationships.
+- Indexes.
+- Unique constraints.
+- Appropriate data types.
+- Timestamps.
+- Workspace-level data isolation.
+- Retention and deletion policies.
+
+Use migrations and seed data.
+
+## 7. SECURITY AND COMPLIANCE
+
+Security must be considered from the beginning.
+
+Implement:
+
+- Secure authentication.
+- Encrypted provider credentials.
+- Secrets management.
+- Role-based access control.
+- Input validation.
+- API rate limiting.
+- Audit logging.
+- Secure file handling.
+- Data isolation between customers.
+- Protection against prompt injection.
+- Secure webhook validation.
+- Backup and recovery procedures.
+
+Respect social platform terms, copyright, privacy rules and AI provider licensing.
+
+Never expose API keys in frontend code or logs.
+
+Never use unlicensed assets or voices for commercial output.
+
+## 8. USER INTERFACE
+
+Create a modern, professional SaaS dashboard.
+
+The interface should include:
+
+1. Overview dashboard.
+2. Channel management.
+3. Competitor intelligence.
+4. Trend discovery.
+5. Content ideas.
+6. Script editor.
+7. AI production studio.
+8. Asset library.
+9. Video editor or rendering preview.
+10. Publishing calendar.
+11. Published content.
+12. Analytics dashboard.
+13. AI tool registry.
+14. Settings and integrations.
+15. Billing and usage.
+
+The interface should be intuitive, responsive and suitable for non-technical users.
+
+Provide clear progress indicators for AI research, voice generation, asset creation, rendering and publishing.
+
+## 9. AUTOMATION PHILOSOPHY
+
+The goal is full automation, but automation must be reliable and controllable.
+
+Create configurable automation rules.
+
+For example:
+
+- Discover new topics daily.
+- Monitor competitors continuously within permitted access limits.
+- Generate content ideas.
+- Research and write scripts.
+- Generate voiceovers.
+- Generate or select visual assets.
+- Render videos.
+- Schedule approved content.
+- Publish automatically when the user enables that permission.
+- Analyse performance.
+- Improve future content.
+
+Allow users to choose between:
+
+- Manual production.
+- AI-assisted production.
+- Fully automated production.
+
+Support approval checkpoints that users can enable or disable.
+
+Do not allow a single AI failure to corrupt an entire production workflow.
+
+## 10. DEVELOPMENT APPROACH
+
+Do not attempt to implement the entire platform in one step.
+
+Work in controlled phases.
+
+**Phase 1 — Foundation**
+- Repository structure.
+- Architecture.
+- Authentication.
+- Database.
+- Frontend shell.
+- Backend foundation.
+- Docker development environment.
+
+**Phase 2 — Content intelligence**
+- Channel setup.
+- Competitor management.
+- Topic discovery.
+- Trend scoring.
+- Research engine.
+
+**Phase 3 — AI content creation**
+- Script generation.
+- Script editing.
+- Voice generation.
+- Image generation.
+- Asset management.
+
+**Phase 4 — Video production**
+- Scene planning.
+- FFmpeg integration.
+- Remotion templates.
+- Subtitle generation.
+- Rendering pipeline.
+
+**Phase 5 — Publishing**
+- TikTok integration.
+- Instagram integration.
+- X integration.
+- Scheduling.
+- Publishing status and retries.
+
+**Phase 6 — Analytics**
+- Performance collection.
+- Dashboards.
+- AI performance analysis.
+- Content improvement recommendations.
+
+**Phase 7 — SaaS readiness**
+- Billing.
+- Subscription plans.
+- Usage quotas.
+- Security hardening.
+- Monitoring.
+- Deployment.
+- Documentation.
+
+Build and test each phase before moving to the next.
+
+## 11. ENGINEERING RULES
+
+Follow these rules throughout development:
+
+1. Do not generate a huge amount of code without a clear architecture.
+2. Do not create unnecessary complexity.
+3. Use clean, modular, maintainable code.
+4. Use TypeScript types and Python type hints.
+5. Write meaningful tests.
+6. Use environment variables for secrets and configuration.
+7. Document every integration.
+8. Provide database migrations.
+9. Handle API failures gracefully.
+10. Avoid hardcoded provider dependencies.
+11. Do not invent API endpoints or assume integrations work without verification.
+12. Check current official documentation before implementing external integrations.
+13. Never claim that a feature works unless it has been tested.
+14. Keep a record of completed work, known issues and remaining tasks.
+15. Avoid expensive infrastructure until there is a demonstrated need.
+
+For every integration, document its API requirements, limitations, pricing and licensing.
+
+## 12. YOUR FIRST TASK — DO NOT START CODING YET
+
+Before writing application code, complete these tasks:
+
+1. Analyse the entire product vision.
+2. Identify missing requirements and technical risks.
+3. Recommend the best technology stack.
+4. Design the system architecture.
+5. Design the database schema.
+6. Define the backend modules and API boundaries.
+7. Define the AI provider abstraction layer.
+8. Design the AI content production workflow.
+9. Design the competitor and trend discovery workflow.
+10. Design the video rendering pipeline.
+11. Identify external API requirements and platform restrictions.
+12. Produce a phased implementation roadmap.
+13. Identify the minimum viable product (MVP).
+14. Estimate the infrastructure and AI operating costs.
+15. Identify which features should be deferred until later.
+
+Present your findings in a structured technical plan.
+
+Then wait for my approval before implementing Phase 1.
+
+## 13. COLLABORATION EXPECTATIONS
+
+Treat me as the product owner.
+
+Explain important technical decisions in straightforward language.
+
+When you have multiple implementation options, recommend the best one and explain why.
+
+If a requirement is unclear, ask me a focused question rather than silently making a major assumption.
+
+Maintain these project documents:
+
+- README.md
+- ARCHITECTURE.md
+- REQUIREMENTS.md
+- DATABASE.md
+- API.md
+- INTEGRATIONS.md
+- ROADMAP.md
+- DEVELOPMENT_LOG.md
+
+Update the relevant documentation as the project evolves.
+
+At the end of each development phase, report:
+
+- What was implemented.
+- What works.
+- What was tested.
+- What remains incomplete.
+- Known bugs.
+- Required API credentials.
+- Next recommended tasks.
+
+**Final objective:** Build Faceless Content Studio into a reliable, scalable, commercially viable SaaS product that can discover content opportunities, produce original faceless videos, publish them across supported social platforms and continuously improve its output using performance data.

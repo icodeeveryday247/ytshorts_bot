@@ -69,3 +69,4 @@ def execute_sql(sql_query: str) -> bool:
     except Exception as e:
         logger.error(f"Error executing InsForge SQL: {e}")
         return False
+

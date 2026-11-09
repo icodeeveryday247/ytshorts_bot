@@ -7,8 +7,9 @@ import asyncio
 import logging
 from pathlib import Path
 from aiohttp import web
+from PIL import Image, ImageDraw
 import config
-from pipeline import ingest, script, tts, captions, render, upload
+from pipeline import ingest, script, tts, captions, render, upload, story_generator, insforge_client
 
 logger = logging.getLogger(__name__)
 
@@ -1168,6 +1169,123 @@ async def handle_webhook_ingest(request: web.Request) -> web.Response:
         "message": "Job initiated successfully via n8n"
     })
 
+async def run_faceless_pipeline(job_id: str, topic: str, data: dict):
+    """Asynchronous background pipeline for faceless story generation."""
+    job = JOBS.get(job_id)
+    if not job:
+        return
+
+    job_dir = job["job_dir"]
+    voice = data.get("voice", config.DEFAULT_VOICE)
+    watermark = data.get("watermark", config.DEFAULT_WATERMARK)
+    target_scenes = int(data.get("scenes", 4))
+    caption_style = data.get("caption_style", "frosted_box")
+    telegram_user_id = data.get("telegram_user_id")
+
+    try:
+        # Step 1: Script & Scene Breakdown
+        job["step"] = "script"
+        log_event(job_id, f"Generating viral scene-by-scene script for topic: '{topic[:45]}'")
+        script_data = await asyncio.to_thread(story_generator.generate_scene_script, topic, target_scenes=target_scenes)
+        scenes = script_data.get("scenes", [])
+        job["title"] = script_data.get("title", f"{topic} #Shorts")
+        job["description"] = script_data.get("full_narration", "")
+        job["hashtags"] = script_data.get("hashtags", ["Shorts", "Viral"])
+
+        # Step 2: Scene Visual Assets
+        job["step"] = "scenes"
+        log_event(job_id, f"Creating dynamic visual scenes ({len(scenes)} scenes)")
+        image_paths = []
+        bg_colors = [(15, 23, 42), (17, 24, 39), (24, 24, 27), (30, 27, 75), (19, 35, 47)]
+        for idx, s in enumerate(scenes):
+            img_p = job_dir / f"scene_{idx:02d}.jpg"
+            color = bg_colors[idx % len(bg_colors)]
+            img = Image.new("RGB", (config.TARGET_WIDTH, config.TARGET_HEIGHT), color=color)
+            d = ImageDraw.Draw(img)
+            d.rectangle([(40, 40), (config.TARGET_WIDTH - 40, config.TARGET_HEIGHT - 40)], outline=(80, 90, 120), width=4)
+            img.save(img_p, quality=95)
+            image_paths.append(img_p)
+
+        # Step 3: Render Ken Burns Video + Voice + Karaoke Subtitles
+        job["step"] = "render"
+        log_event(job_id, "Rendering motion video, neural voiceover, and safe-zone karaoke captions...")
+        async with RENDER_SEMAPHORE:
+            out_path = await story_generator.assemble_faceless_short(
+                job_dir=job_dir,
+                image_paths=image_paths,
+                script_data=script_data,
+                voice=voice,
+                watermark=watermark,
+                caption_style=caption_style,
+                progress_fn=lambda pct, msg: on_render_progress(job_id, pct, 0, 0, 0)
+            )
+
+        job["status"] = "success"
+        job["output_video"] = out_path
+        job["step"] = "complete"
+        log_event(job_id, "Faceless Short generated successfully!")
+
+        # Deliver to Telegram user if requested
+        if telegram_user_id and config.TELEGRAM_BOT_TOKEN:
+            try:
+                from telegram import Bot, InlineKeyboardButton, InlineKeyboardMarkup
+                t_bot = Bot(token=config.TELEGRAM_BOT_TOKEN)
+                cap = (
+                    f"🎬 **Faceless AI Short Ready!**\n\n"
+                    f"📌 **Title**: {job['title']}\n"
+                    f"🎯 **Hook**: _{script_data.get('hook', '')}_\n\n"
+                    f"📝 **Scenes**: `{len(scenes)} visual scenes`\n"
+                    f"🏷️ **Hashtags**: #{' #'.join(job['hashtags'])}"
+                )
+                with open(out_path, "rb") as vf:
+                    await t_bot.send_video(
+                        chat_id=telegram_user_id,
+                        video=vf,
+                        caption=cap[:1024],
+                        supports_streaming=True
+                    )
+            except Exception as tg_err:
+                log_event(job_id, f"Telegram notification skipped: {tg_err}", level="WARNING")
+
+    except Exception as e:
+        logger.exception(f"Faceless story job {job_id} failed: {e}")
+        job["status"] = "error"
+        job["error"] = str(e)
+        log_event(job_id, f"Pipeline execution failed: {e}", level="ERROR")
+
+async def handle_story_generate(request: web.Request) -> web.Response:
+    """REST endpoint to trigger automated faceless story video generation."""
+    try:
+        data = await request.json()
+    except Exception:
+        return web.json_response({"error": "Invalid JSON body"}, status=400)
+
+    topic = data.get("topic", "").strip()
+    if not topic:
+        return web.json_response({"error": "Topic or script required"}, status=400)
+
+    job_id = f"faceless_{uuid.uuid4().hex[:8]}"
+    job_dir = config.WORK_DIR / job_id
+    job_dir.mkdir(parents=True, exist_ok=True)
+
+    JOBS[job_id] = {
+        "id": job_id,
+        "status": "queued",
+        "step": "script",
+        "created_at": time.time(),
+        "topic": topic,
+        "job_dir": job_dir,
+        "source_type": "faceless_story"
+    }
+
+    asyncio.create_task(run_faceless_pipeline(job_id, topic, data))
+    return web.json_response({
+        "status": "queued",
+        "job_id": job_id,
+        "poll_url": f"/api/status/{job_id}",
+        "video_url": f"/api/video/{job_id}"
+    })
+
 def create_app() -> web.Application:
     """Configures the aiohttp web application and routing."""
     app = web.Application(client_max_size=config.MAX_UPLOAD_SIZE)
@@ -1185,6 +1303,7 @@ def create_app() -> web.Application:
     app.router.add_get("/api/video/{job_id}", handle_video)
     app.router.add_post("/api/youtube_upload/{job_id}", handle_youtube_upload)
     app.router.add_post("/api/webhook/ingest", handle_webhook_ingest)
+    app.router.add_post("/api/story/generate", handle_story_generate)
     
     # Monitor & Approval Queue API
     app.router.add_get("/api/monitor/settings", handle_monitor_settings_get)

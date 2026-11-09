@@ -24,9 +24,10 @@ from telegram.ext import (
     CallbackQueryHandler, ContextTypes, filters
 )
 
+from PIL import Image, ImageDraw
 import config
 import server
-from pipeline import db, watcher, ingest, script, tts, captions, render, upload
+from pipeline import db, watcher, ingest, script, tts, captions, render, upload, story_generator, insforge_client
 
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
@@ -96,6 +97,7 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• ⚡ **Mode B (Auto-Pilot)**: Fully autonomous publishing to YouTube as soon as a post goes live.\n"
         "• 📱 **Mini App (Up to 500MB)**: In-app visual timeline scrubber and multi-preset rendering.\n\n"
         "📌 **Quick Commands:**\n"
+        "• `/story <topic>` — Generate a complete faceless AI Short with scenes, voiceover & captions\n"
         "• `/mode` — Switch between Approval Mode and Auto-Pilot\n"
         "• `/watch` — Add/list monitored social accounts (`/watch add tiktok @user`)\n"
         "• `/queue` — View all pending approval videos and scheduled drips\n"
@@ -557,6 +559,101 @@ async def vault_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
     obsidian_sync.update_vault_dashboard()
     await update.message.reply_text(msg, parse_mode="Markdown")
+
+async def story_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Generates a complete faceless video from a topic or text script."""
+    if not await guard(update):
+        return
+
+    topic = " ".join(context.args).strip() if context.args else ""
+    if not topic:
+        return await update.message.reply_text(
+            "🎬 **Faceless AI Video & Story Generator**\n\n"
+            "Please provide a topic or script, e.g.:\n"
+            "`/story 5 Dark Psychology Tricks That Actually Work`\n"
+            "`/story Why the ocean is so terrifying`\n"
+            "`/story The Untold Mystery of the Bermuda Triangle`",
+            parse_mode="Markdown"
+        )
+
+    status_msg = await update.message.reply_text("🧠 **Step 1/4**: Crafting viral scene-by-scene script with Gemini...")
+    asyncio.create_task(run_story_job(context.application, update.effective_chat.id, status_msg, topic))
+
+async def run_story_job(app: Application, chat_id: int, status_msg, topic: str):
+    """Executes the full scene-based faceless story creation pipeline."""
+    job_id = f"story_{uuid.uuid4().hex[:6]}"
+    job_dir = config.WORK_DIR / job_id
+    job_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        # 1. Script & Scene Generation
+        script_data = await asyncio.to_thread(story_generator.generate_scene_script, topic, target_scenes=4)
+        scenes = script_data.get("scenes", [])
+        if not scenes:
+            raise RuntimeError("Gemini did not return visual scenes.")
+
+        # 2. Scene Visual Assets
+        await status_msg.edit_text(f"🎨 **Step 2/4**: Generating dynamic visual scenes ({len(scenes)} scenes)...")
+        image_paths = []
+        bg_colors = [(15, 23, 42), (17, 24, 39), (24, 24, 27), (30, 27, 75), (19, 35, 47)]
+        for idx, s in enumerate(scenes):
+            img_p = job_dir / f"scene_{idx:02d}.jpg"
+            color = bg_colors[idx % len(bg_colors)]
+            img = Image.new("RGB", (config.TARGET_WIDTH, config.TARGET_HEIGHT), color=color)
+            d = ImageDraw.Draw(img)
+            
+            # Subtle cinematic vignette / border
+            d.rectangle([(40, 40), (config.TARGET_WIDTH - 40, config.TARGET_HEIGHT - 40)], outline=(80, 90, 120), width=4)
+            img.save(img_p, quality=95)
+            image_paths.append(img_p)
+
+        # 3. Assemble Ken Burns Video + Voice + Safe-Zone Subtitles (Semaphore Guarded)
+        await status_msg.edit_text("🎬 **Step 3/4**: Rendering motion video, neural voiceover & karaoke subtitles...")
+        async with server.RENDER_SEMAPHORE:
+            out_video = await story_generator.assemble_faceless_short(
+                job_dir=job_dir,
+                image_paths=image_paths,
+                script_data=script_data,
+                watermark=config.DEFAULT_WATERMARK,
+                caption_style="frosted_box"
+            )
+
+        # 4. Deliver to Telegram User
+        await status_msg.edit_text("✅ **Step 4/4**: Uploading Faceless Short to Telegram...")
+        caption = (
+            f"🎬 **Faceless AI Short Ready!**\n\n"
+            f"📌 **Title**: {script_data.get('title', topic)}\n"
+            f"🎯 **Hook**: _{script_data.get('hook', '')}_\n\n"
+            f"📝 **Scenes**: `{len(scenes)} visual scenes`\n"
+            f"🏷️ **Hashtags**: #{' #'.join(script_data.get('hashtags', ['Shorts', 'Viral']))}"
+        )
+
+        app.bot_data.setdefault("jobs", {})[job_id] = {
+            "output_video": out_video,
+            "seo_title": script_data.get("title", f"{topic} #Shorts"),
+            "seo_desc": script_data.get("full_narration", "") + "\n\n#Shorts #Viral",
+            "seo_tags": script_data.get("hashtags", ["Shorts", "Viral"])
+        }
+
+        upload_kb = InlineKeyboardMarkup([[
+            InlineKeyboardButton("📤 Upload to YouTube Shorts", callback_data=f"up:{job_id}")
+        ]])
+
+        with open(out_video, "rb") as vf:
+            await status_msg.reply_video(
+                video=vf,
+                caption=caption[:1024],
+                parse_mode="Markdown",
+                reply_markup=upload_kb,
+                supports_streaming=True,
+                width=config.TARGET_WIDTH,
+                height=config.TARGET_HEIGHT
+            )
+        await status_msg.delete()
+
+    except Exception as e:
+        logger.exception(f"Story job {job_id} failed: {e}")
+        await status_msg.edit_text(f"❌ Faceless Video Generation error: {str(e)[:300]}")
 
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Handles video URLs sent in chat with optional range slicing."""
@@ -1252,6 +1349,7 @@ def main():
     app.add_handler(CommandHandler("clean", clean_command))
     app.add_handler(CommandHandler("logs", logs_command))
     app.add_handler(CommandHandler(["vault", "syncvault"], vault_command))
+    app.add_handler(CommandHandler(["story", "faceless"], story_command))
     app.add_handler(CallbackQueryHandler(on_callback))
     app.add_handler(MessageHandler(filters.VIDEO | filters.Document.VIDEO, handle_video_file))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
