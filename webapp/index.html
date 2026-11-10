@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=2.2">
   <!-- Telegram WebApp SDK -->
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
@@ -154,15 +154,28 @@
 
     <!-- AI Faceless Story Panel -->
     <div id="panel-story" class="panel-section">
-      <div class="input-card">
-        <label for="story-topic-input" class="field-label">Topic or Story Script</label>
-        <textarea id="story-topic-input" class="text-input" rows="3" placeholder="e.g. 5 Dark Psychology Tricks That Actually Work&#10;or: Why the ocean is terrifying&#10;or paste your complete narration script here..." style="resize: vertical; font-family: inherit; line-height: 1.4;"></textarea>
-        <p class="field-hint">Gemini will automatically structure this into visual scenes with an irresistible opening viral hook.</p>
+      <div class="card" style="border: 1px solid rgba(168, 85, 247, 0.45); background: rgba(30, 27, 75, 0.35); box-shadow: 0 8px 32px rgba(168, 85, 247, 0.15);">
+        <div class="card-header">
+          <div class="card-title" style="color: #f3e8ff;">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#c084fc" stroke-width="2"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3z"></path></svg>
+            AI Faceless Story Studio
+          </div>
+          <span class="pill-badge" style="background: rgba(168, 85, 247, 0.25); color: #e9d5ff;">Gemini 2.5 • EdgeTTS • Ken Burns</span>
+        </div>
+        
+        <p class="field-hint" style="margin-top: 4px; margin-bottom: 14px; font-size: 0.8rem; line-height: 1.45;">
+          Enter any topic or paste a complete narration script. Gemini writes an irresistible viral hook and scene breakdown, edge-tts synthesizes human voiceover, FFmpeg generates cinematic Ken Burns motion zooms (zoompan), and burns bouncing karaoke safe-zone subtitles!
+        </p>
 
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-top: 14px;">
+        <!-- Topic or Script Input -->
+        <label for="story-topic-input" class="field-label" style="font-size: 0.82rem; font-weight: 700; color: #fff;">Topic or Script</label>
+        <textarea id="story-topic-input" class="text-input" rows="3" placeholder="e.g. 5 Dark Psychology Tricks That Actually Work&#10;or: Why the ocean is so terrifying&#10;or paste your complete custom script here..." style="resize: vertical; font-family: inherit; line-height: 1.45; width: 100%; border: 1px solid rgba(168, 85, 247, 0.35); border-radius: var(--radius-md); padding: 12px; background: rgba(15, 23, 42, 0.75); color: #fff;"></textarea>
+
+        <!-- Studio Options Grid -->
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-top: 14px;">
           <div>
             <label class="field-label" for="story-niche-select">Content Niche</label>
-            <select id="story-niche-select" class="text-input" style="padding: 10px 14px;">
+            <select id="story-niche-select" class="text-input" style="padding: 10px 12px; width: 100%;">
               <option value="curiosity" selected>🌟 Curiosity & Daily Facts</option>
               <option value="dark_psychology">🧠 Dark Psychology & Behavior</option>
               <option value="motivation">⚡ High-Impact Motivation</option>
@@ -173,7 +186,7 @@
           </div>
           <div>
             <label class="field-label" for="story-scenes-select">Visual Scenes</label>
-            <select id="story-scenes-select" class="text-input" style="padding: 10px 14px;">
+            <select id="story-scenes-select" class="text-input" style="padding: 10px 12px; width: 100%;">
               <option value="3">3 Scenes (~25s)</option>
               <option value="4" selected>4 Scenes (~35s - Recommended)</option>
               <option value="5">5 Scenes (~45s)</option>
@@ -182,17 +195,31 @@
           </div>
           <div>
             <label class="field-label" for="story-voice-select">Narrator Voice</label>
-            <select id="story-voice-select" class="text-input" style="padding: 10px 14px;">
+            <select id="story-voice-select" class="text-input" style="padding: 10px 12px; width: 100%;">
               <option value="en-US-ChristopherNeural" selected>Christopher (Deep / Authoritative)</option>
               <option value="en-US-GuyNeural">Guy (Documentary / Suspense)</option>
               <option value="en-US-JennyNeural">Jenny (Energetic / Modern)</option>
               <option value="en-US-AriaNeural">Aria (Expressive / Story)</option>
             </select>
           </div>
+          <div>
+            <label class="field-label" for="story-caption-style">Subtitle Style</label>
+            <select id="story-caption-style" class="text-input" style="padding: 10px 12px; width: 100%;">
+              <option value="frosted_box" selected>🔲 Frosted Box (Modern Safe-Zone)</option>
+              <option value="karaoke">🟡 Dynamic Bouncing Karaoke</option>
+              <option value="classic">⚪ Clean Bold Outline</option>
+            </select>
+          </div>
         </div>
 
-        <button class="btn-primary" style="margin-top: 16px; width: 100%; justify-content: center; font-size: 0.95rem; padding: 13px 20px; background: linear-gradient(135deg, #6366f1 0%, #a855f7 100%); box-shadow: 0 4px 20px rgba(99, 102, 241, 0.4);" onclick="generateFacelessStory()">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3z"></path></svg>
+        <!-- Channel Branding Handle -->
+        <div style="margin-top: 14px;">
+          <label class="field-label" for="story-watermark-input">Channel Watermark / Brand Tag</label>
+          <input type="text" id="story-watermark-input" class="text-input" placeholder="@YourChannelHandle" value="@ShortsStudio">
+        </div>
+
+        <button class="btn-primary" style="margin-top: 18px; width: 100%; justify-content: center; font-size: 0.98rem; font-weight: 700; padding: 14px 20px; background: linear-gradient(135deg, #6366f1 0%, #a855f7 50%, #ec4899 100%); box-shadow: 0 4px 25px rgba(168, 85, 247, 0.45); cursor: pointer;" onclick="generateFacelessStory()">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3z"></path></svg>
           ✨ Generate Faceless Video (Ken Burns + Voice + Subtitles)
         </button>
       </div>
@@ -485,7 +512,9 @@
       </div>
     </div>
 
-    <!-- Transformation Preset Selection -->
+    <!-- Video Transformation Settings (Presets, Reframing, Branding, Audio Mixing) -->
+    <div id="section-clip-transformer">
+      <!-- Transformation Preset Selection -->
     <div class="card">
       <div class="card-header">
         <div class="card-title">
@@ -729,13 +758,14 @@
       </div>
     </div>
 
-    <!-- Submit Action Button -->
-    <div class="action-footer">
-      <button id="btn-generate" class="btn-primary" onclick="startGeneration()">
-        <span class="btn-icon">⚡</span>
-        <span class="btn-text" id="btn-submit-text">Generate 9:16 YouTube Short</span>
-      </button>
-    </div>
+      <!-- Submit Action Button -->
+      <div class="action-footer">
+        <button id="btn-generate" class="btn-primary" onclick="startGeneration()">
+          <span class="btn-icon">⚡</span>
+          <span class="btn-text" id="btn-submit-text">Generate 9:16 YouTube Short</span>
+        </button>
+      </div>
+    </div> <!-- /section-clip-transformer -->
 
     <!-- Processing Modal Overlay -->
     <div id="modal-process" class="modal-overlay">
@@ -900,6 +930,6 @@
     </div>
   </div>
 
-  <script src="app.js"></script>
+  <script src="app.js?v=2.2"></script>
 </body>
 </html>

@@ -111,23 +111,46 @@ function setupEventListeners() {
 
 function switchSourceTab(mode) {
   currentSourceMode = mode;
-  document.getElementById('tab-upload').classList.toggle('active', mode === 'upload');
-  document.getElementById('tab-link').classList.toggle('active', mode === 'link');
+  const tabUpload = document.getElementById('tab-upload');
+  const tabLink = document.getElementById('tab-link');
   const tabStory = document.getElementById('tab-story');
-  if (tabStory) tabStory.classList.toggle('active', mode === 'story');
   const tabMon = document.getElementById('tab-monitor');
+
+  if (tabUpload) tabUpload.classList.toggle('active', mode === 'upload');
+  if (tabLink) tabLink.classList.toggle('active', mode === 'link');
+  if (tabStory) tabStory.classList.toggle('active', mode === 'story');
   if (tabMon) tabMon.classList.toggle('active', mode === 'monitor');
 
-  document.getElementById('panel-upload').classList.toggle('active', mode === 'upload');
-  document.getElementById('panel-link').classList.toggle('active', mode === 'link');
+  const panelUpload = document.getElementById('panel-upload');
+  const panelLink = document.getElementById('panel-link');
   const panelStory = document.getElementById('panel-story');
-  if (panelStory) panelStory.classList.toggle('active', mode === 'story');
   const panelMon = document.getElementById('panel-monitor');
+
+  if (panelUpload) {
+    panelUpload.classList.toggle('active', mode === 'upload');
+    panelUpload.style.display = mode === 'upload' ? 'block' : 'none';
+  }
+  if (panelLink) {
+    panelLink.classList.toggle('active', mode === 'link');
+    panelLink.style.display = mode === 'link' ? 'block' : 'none';
+  }
+  if (panelStory) {
+    panelStory.classList.toggle('active', mode === 'story');
+    panelStory.style.display = mode === 'story' ? 'block' : 'none';
+  }
   if (panelMon) {
     panelMon.classList.toggle('active', mode === 'monitor');
+    panelMon.style.display = mode === 'monitor' ? 'block' : 'none';
     if (mode === 'monitor') {
       loadMonitorData();
     }
+  }
+
+  // Toggle Video Transformer options (presets, reframing, blur, watermark, audio treatment)
+  // These are relevant for uploaded/linked source videos, but hidden in Faceless Story or Watcher mode
+  const clipTransformer = document.getElementById('section-clip-transformer');
+  if (clipTransformer) {
+    clipTransformer.style.display = (mode === 'upload' || mode === 'link') ? 'block' : 'none';
   }
 }
 
@@ -141,6 +164,8 @@ async function generateFacelessStory() {
   const niche = document.getElementById('story-niche-select')?.value || 'curiosity';
   const scenes = parseInt(document.getElementById('story-scenes-select')?.value || '4');
   const voice = document.getElementById('story-voice-select')?.value || 'en-US-ChristopherNeural';
+  const captionStyle = document.getElementById('story-caption-style')?.value || 'frosted_box';
+  const watermark = document.getElementById('story-watermark-input')?.value || '@ShortsStudio';
 
   const modal = document.getElementById('modal-process');
   modal.classList.add('active');
@@ -158,8 +183,8 @@ async function generateFacelessStory() {
         niche: niche,
         scenes: scenes,
         voice: voice,
-        watermark: document.getElementById('watermark-input')?.value || '@MyShortsChannel',
-        caption_style: selectedCaptionStyle || 'frosted_box',
+        watermark: watermark,
+        caption_style: captionStyle,
         telegram_user_id: tg?.initDataUnsafe?.user?.id || null
       })
     });

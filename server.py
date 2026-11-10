@@ -49,8 +49,15 @@ async def handle_health(request: web.Request) -> web.Response:
     return web.json_response({"status": "ok", "service": "shorts-studio", "timestamp": time.time()})
 
 async def handle_index(request: web.Request) -> web.FileResponse:
-    """Serves the Telegram Mini App entry point."""
-    return web.FileResponse(config.WEBAPP_DIR / "index.html")
+    """Serves the Telegram Mini App entry point with cache busting headers."""
+    return web.FileResponse(
+        config.WEBAPP_DIR / "index.html",
+        headers={
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Pragma": "no-cache",
+            "Expires": "0"
+        }
+    )
 
 async def handle_presets(request: web.Request) -> web.Response:
     """Returns available presets and voice styles."""

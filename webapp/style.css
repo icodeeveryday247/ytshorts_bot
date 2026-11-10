@@ -164,11 +164,11 @@ body {
 
 /* Panels */
 .panel-section {
-  display: none;
+  display: none !important;
 }
 
 .panel-section.active {
-  display: block;
+  display: block !important;
 }
 
 /* Dropzone */
