@@ -68,6 +68,10 @@
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>
         Paste Video Link
       </button>
+      <button class="tab-btn" id="tab-story" onclick="switchSourceTab('story')">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3z"></path></svg>
+        ✨ AI Faceless Story
+      </button>
       <button class="tab-btn" id="tab-monitor" onclick="switchSourceTab('monitor')">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><polygon points="10 8 16 12 10 16 10 8"></polygon></svg>
         🤖 Auto Watcher & Cross-Post
@@ -145,6 +149,52 @@
             </div>
           </div>
         </div>
+      </div>
+    </div>
+
+    <!-- AI Faceless Story Panel -->
+    <div id="panel-story" class="panel-section">
+      <div class="input-card">
+        <label for="story-topic-input" class="field-label">Topic or Story Script</label>
+        <textarea id="story-topic-input" class="text-input" rows="3" placeholder="e.g. 5 Dark Psychology Tricks That Actually Work&#10;or: Why the ocean is terrifying&#10;or paste your complete narration script here..." style="resize: vertical; font-family: inherit; line-height: 1.4;"></textarea>
+        <p class="field-hint">Gemini will automatically structure this into visual scenes with an irresistible opening viral hook.</p>
+
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-top: 14px;">
+          <div>
+            <label class="field-label" for="story-niche-select">Content Niche</label>
+            <select id="story-niche-select" class="text-input" style="padding: 10px 14px;">
+              <option value="curiosity" selected>🌟 Curiosity & Daily Facts</option>
+              <option value="dark_psychology">🧠 Dark Psychology & Behavior</option>
+              <option value="motivation">⚡ High-Impact Motivation</option>
+              <option value="business">💼 Business & Startup Story</option>
+              <option value="tech">🤖 AI & Sci-Fi Tech</option>
+              <option value="recap">🎬 Cinema & Storytelling</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="story-scenes-select">Visual Scenes</label>
+            <select id="story-scenes-select" class="text-input" style="padding: 10px 14px;">
+              <option value="3">3 Scenes (~25s)</option>
+              <option value="4" selected>4 Scenes (~35s - Recommended)</option>
+              <option value="5">5 Scenes (~45s)</option>
+              <option value="6">6 Scenes (~55s)</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="story-voice-select">Narrator Voice</label>
+            <select id="story-voice-select" class="text-input" style="padding: 10px 14px;">
+              <option value="en-US-ChristopherNeural" selected>Christopher (Deep / Authoritative)</option>
+              <option value="en-US-GuyNeural">Guy (Documentary / Suspense)</option>
+              <option value="en-US-JennyNeural">Jenny (Energetic / Modern)</option>
+              <option value="en-US-AriaNeural">Aria (Expressive / Story)</option>
+            </select>
+          </div>
+        </div>
+
+        <button class="btn-primary" style="margin-top: 16px; width: 100%; justify-content: center; font-size: 0.95rem; padding: 13px 20px; background: linear-gradient(135deg, #6366f1 0%, #a855f7 100%); box-shadow: 0 4px 20px rgba(99, 102, 241, 0.4);" onclick="generateFacelessStory()">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3z"></path></svg>
+          ✨ Generate Faceless Video (Ken Burns + Voice + Subtitles)
+        </button>
       </div>
     </div>
 

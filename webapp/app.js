@@ -113,17 +113,67 @@ function switchSourceTab(mode) {
   currentSourceMode = mode;
   document.getElementById('tab-upload').classList.toggle('active', mode === 'upload');
   document.getElementById('tab-link').classList.toggle('active', mode === 'link');
+  const tabStory = document.getElementById('tab-story');
+  if (tabStory) tabStory.classList.toggle('active', mode === 'story');
   const tabMon = document.getElementById('tab-monitor');
   if (tabMon) tabMon.classList.toggle('active', mode === 'monitor');
 
   document.getElementById('panel-upload').classList.toggle('active', mode === 'upload');
   document.getElementById('panel-link').classList.toggle('active', mode === 'link');
+  const panelStory = document.getElementById('panel-story');
+  if (panelStory) panelStory.classList.toggle('active', mode === 'story');
   const panelMon = document.getElementById('panel-monitor');
   if (panelMon) {
     panelMon.classList.toggle('active', mode === 'monitor');
     if (mode === 'monitor') {
       loadMonitorData();
     }
+  }
+}
+
+async function generateFacelessStory() {
+  const topicInput = document.getElementById('story-topic-input');
+  const topic = topicInput?.value?.trim();
+  if (!topic) {
+    alert('Please enter a topic or script for your Faceless Short.');
+    return;
+  }
+  const niche = document.getElementById('story-niche-select')?.value || 'curiosity';
+  const scenes = parseInt(document.getElementById('story-scenes-select')?.value || '4');
+  const voice = document.getElementById('story-voice-select')?.value || 'en-US-ChristopherNeural';
+
+  const modal = document.getElementById('modal-process');
+  modal.classList.add('active');
+  document.getElementById('process-title').textContent = 'AI Faceless Story Studio';
+  document.getElementById('process-status').textContent = 'Crafting viral scene-by-scene script with Gemini...';
+  document.getElementById('progress-bar-fill').style.width = '15%';
+  document.getElementById('progress-percent').textContent = '15%';
+
+  try {
+    const res = await apiFetch('/api/story/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        topic: topic,
+        niche: niche,
+        scenes: scenes,
+        voice: voice,
+        watermark: document.getElementById('watermark-input')?.value || '@MyShortsChannel',
+        caption_style: selectedCaptionStyle || 'frosted_box',
+        telegram_user_id: tg?.initDataUnsafe?.user?.id || null
+      })
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) {
+      modal.classList.remove('active');
+      alert(`Error: ${data.error || 'Failed to start generation'}`);
+      return;
+    }
+    currentJobId = data.job_id;
+    pollJobStatus(data.job_id);
+  } catch (err) {
+    modal.classList.remove('active');
+    alert(`Request error: ${err.message}`);
   }
 }
 
