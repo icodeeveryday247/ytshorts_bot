@@ -1216,6 +1216,12 @@ async def run_faceless_pipeline(job_id: str, topic: str, data: dict):
         # Step 3: Render Ken Burns Video + Voice + Karaoke Subtitles
         job["step"] = "render"
         log_event(job_id, "Rendering motion video, neural voiceover, and safe-zone karaoke captions...")
+
+        def on_faceless_progress(pct: int, msg: str = ""):
+            job["render_pct"] = pct
+            job["last_log"] = msg or f"Rendering Ken Burns motion frames: {pct}%"
+            log_event(job_id, f"[{pct}%] {msg}")
+
         async with RENDER_SEMAPHORE:
             out_path = await story_generator.assemble_faceless_short(
                 job_dir=job_dir,
@@ -1224,7 +1230,7 @@ async def run_faceless_pipeline(job_id: str, topic: str, data: dict):
                 voice=voice,
                 watermark=watermark,
                 caption_style=caption_style,
-                progress_fn=lambda pct, msg: on_render_progress(job_id, pct, 0, 0, 0)
+                progress_fn=on_faceless_progress
             )
 
         job["status"] = "success"
