@@ -132,8 +132,8 @@
             <span class="field-hint" style="margin-top: 0;">(YouTube Shorts supports up to 3 mins / 180s)</span>
           </div>
           <div class="quick-chips">
-            <button type="button" class="chip" id="link-len-30" onclick="setLinkLength(30)">⚡ 30s</button>
-            <button type="button" class="chip active" id="link-len-60" onclick="setLinkLength(60)">🎬 60s (1m)</button>
+            <button type="button" class="chip active" id="link-len-30" onclick="setLinkLength(30)">⚡ 30s (Fastest)</button>
+            <button type="button" class="chip" id="link-len-60" onclick="setLinkLength(60)">🎬 60s (1m)</button>
             <button type="button" class="chip" id="link-len-120" onclick="setLinkLength(120)">🔥 120s (2m)</button>
             <button type="button" class="chip" id="link-len-180" onclick="setLinkLength(180)">🌟 180s (3m Max Short)</button>
             <button type="button" class="chip" id="link-len-full" onclick="setLinkLength('full')">🎬 Full Video (Original Length)</button>
@@ -145,7 +145,7 @@
             </div>
             <div class="time-box">
               <span class="time-label">END AT (SEC)</span>
-              <input type="number" id="link-end-sec" class="num-input" value="60" min="1" step="1" onchange="syncLinkTrim()">
+              <input type="number" id="link-end-sec" class="num-input" value="30" min="1" step="1" onchange="syncLinkTrim()">
             </div>
           </div>
         </div>
@@ -362,16 +362,43 @@
 
         <!-- Action Controls -->
         <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+          <button id="yt-oauth-start-btn" class="btn-primary" style="padding: 0 16px; height: 38px; font-size: 0.82rem; background: linear-gradient(135deg, #dc2626, #ea580c);" onclick="startYtGoogleOAuth()">
+            <span>🔐</span> Re-Authenticate with Google
+          </button>
           <input type="file" id="yt-token-file-input" accept=".json" style="display: none;" onchange="handleYtTokenFileUpload(this)">
-          <button class="btn-primary" style="padding: 0 16px; height: 38px; font-size: 0.82rem; background: #dc2626;" onclick="document.getElementById('yt-token-file-input').click()">
-            <span>📤</span> Upload youtube_token.json
+          <button class="btn-secondary" style="padding: 0 14px; height: 38px; font-size: 0.82rem;" onclick="document.getElementById('yt-token-file-input').click()">
+            <span>📤</span> Upload JSON
           </button>
           <button class="btn-secondary" style="padding: 0 14px; height: 38px; font-size: 0.82rem;" onclick="toggleYtTokenPasteBox()">
-            <span>📝</span> Paste Token JSON
+            <span>📝</span> Paste Token
+          </button>
+          <button id="yt-token-copy-btn" class="btn-secondary" style="display: none; padding: 0 14px; height: 38px; font-size: 0.82rem; color: #38bdf8; border-color: rgba(56,189,248,0.3);" onclick="copyYtTokenForRender()">
+            <span>📋</span> Copy for Render Env
           </button>
           <button id="yt-token-delete-btn" class="btn-secondary" style="display: none; padding: 0 14px; height: 38px; font-size: 0.82rem; color: #f87171; border-color: rgba(239,68,68,0.3);" onclick="deleteYtTokenFile()">
             <span>🗑️</span> Remove
           </button>
+        </div>
+
+        <!-- Guided Browser OAuth Box (No Terminal Required) -->
+        <div id="yt-oauth-flow-box" style="display: none; margin-top: 12px; padding: 12px 14px; background: rgba(15, 23, 42, 0.75); border: 1px solid rgba(251, 146, 60, 0.35); border-radius: var(--radius-sm);">
+          <div style="font-size: 0.82rem; color: #fed7aa; font-weight: 600; margin-bottom: 6px;">
+            🔐 Complete Google Sign-In (No Terminal Needed)
+          </div>
+          <ol style="margin: 0 0 10px 18px; padding: 0; font-size: 0.76rem; color: #cbd5e1; line-height: 1.55;">
+            <li>Sign in and click <strong>Allow</strong> in the Google tab that just opened (<a id="yt-oauth-reopen-link" href="#" target="_blank" style="color: #38bdf8; text-decoration: underline;">click here if popup was blocked</a>).</li>
+            <li>After approving, Google will redirect to <code style="background: rgba(255,255,255,0.08); padding: 1px 4px; border-radius: 3px;">http://localhost/?state=...&amp;code=...</code> (it is normal if that page says "can't be reached").</li>
+            <li>Copy the <strong>full URL</strong> from your browser's address bar and paste it below:</li>
+          </ol>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <input type="text" id="yt-oauth-code-input" class="text-input" style="flex: 1; min-width: 220px; font-family: monospace; font-size: 0.76rem;" placeholder="Paste http://localhost/?state=...&code=4/0A... here">
+            <button id="yt-oauth-submit-btn" class="btn-primary" style="padding: 0 16px; height: 38px; font-size: 0.8rem; background: #16a34a;" onclick="submitYtOAuthCode()">
+              ✅ Complete Authorization
+            </button>
+            <button class="btn-secondary" style="padding: 0 12px; height: 38px; font-size: 0.78rem;" onclick="document.getElementById('yt-oauth-flow-box').style.display='none'">
+              Cancel
+            </button>
+          </div>
         </div>
 
         <!-- Collapsible Paste Box -->
@@ -930,6 +957,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=2.3"></script>
+  <script src="app.js?v=2.4"></script>
 </body>
 </html>

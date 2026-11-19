@@ -384,51 +384,54 @@ async def execute_pipeline(job_id: str, preset_key: str, start: int, end: int, n
             except Exception as pe:
                 logger.debug(f"Could not update post {post_id}: {pe}")
 
-        # Deliver directly to user in Telegram with approval buttons if in Mode A
+        # Deliver directly to user in Telegram asynchronously (non-blocking so WebApp UI unlocks immediately)
         eff_tg_user = telegram_user_id or (int(config.TELEGRAM_CHAT_ID) if getattr(config, 'TELEGRAM_CHAT_ID', '') and str(config.TELEGRAM_CHAT_ID).isdigit() else None)
         if eff_tg_user and config.TELEGRAM_BOT_TOKEN:
-            try:
-                from telegram import Bot, InlineKeyboardButton, InlineKeyboardMarkup
-                t_bot = Bot(token=config.TELEGRAM_BOT_TOKEN)
-                label = "🔥 **Topic / Gist**" if job.get("content_type") == "gist" else "🍿 **Movie**"
-                
-                kb = None
-                if not job.get("auto_upload") and post_id:
-                    cap = (
-                        f"🎬 **[APPROVAL REQUIRED] New Video Ready!**\n\n"
-                        f"✨ **Title**: {job.get('title', 'Video')}\n"
-                        f"📝 **Description**:\n_{job.get('description', '')[:250]}..._\n\n"
-                        f"👇 Select an action below:"
-                    )
-                    kb = InlineKeyboardMarkup([
-                        [
-                            InlineKeyboardButton("🚀 Approve & Publish", callback_data=f"auto_appr:{post_id}"),
-                            InlineKeyboardButton("❌ Discard", callback_data=f"auto_disc:{post_id}")
-                        ],
-                        [
-                            InlineKeyboardButton("✏️ Edit Title", callback_data=f"auto_edittitle:{post_id}"),
-                            InlineKeyboardButton("📝 Edit Desc", callback_data=f"auto_editdesc:{post_id}")
-                        ]
-                    ])
-                else:
-                    cap = (
-                        f"🎉 **Your Video is Ready!**\n\n"
-                        f"🎬 **Title**: {job.get('title', 'Video')}\n"
-                        f"{label}: {job.get('movie_title', 'Auto-Detected')}\n"
-                        f"🎵 **Music**: {job.get('music_track', 'Original Audio')}\n"
-                    )
+            async def _deliver_to_telegram():
+                try:
+                    from telegram import Bot, InlineKeyboardButton, InlineKeyboardMarkup
+                    t_bot = Bot(token=config.TELEGRAM_BOT_TOKEN)
+                    label = "🔥 **Topic / Gist**" if job.get("content_type") == "gist" else "🍿 **Movie**"
+                    
+                    kb = None
+                    if not job.get("auto_upload") and post_id:
+                        cap = (
+                            f"🎬 **[APPROVAL REQUIRED] New Video Ready!**\n\n"
+                            f"✨ **Title**: {job.get('title', 'Video')}\n"
+                            f"📝 **Description**:\n_{job.get('description', '')[:250]}..._\n\n"
+                            f"👇 Select an action below:"
+                        )
+                        kb = InlineKeyboardMarkup([
+                            [
+                                InlineKeyboardButton("🚀 Approve & Publish", callback_data=f"auto_appr:{post_id}"),
+                                InlineKeyboardButton("❌ Discard", callback_data=f"auto_disc:{post_id}")
+                            ],
+                            [
+                                InlineKeyboardButton("✏️ Edit Title", callback_data=f"auto_edittitle:{post_id}"),
+                                InlineKeyboardButton("📝 Edit Desc", callback_data=f"auto_editdesc:{post_id}")
+                            ]
+                        ])
+                    else:
+                        cap = (
+                            f"🎉 **Your Video is Ready!**\n\n"
+                            f"🎬 **Title**: {job.get('title', 'Video')}\n"
+                            f"{label}: {job.get('movie_title', 'Auto-Detected')}\n"
+                            f"🎵 **Music**: {job.get('music_track', 'Original Audio')}\n"
+                        )
 
-                with open(out_path, "rb") as vf:
-                    await t_bot.send_video(
-                        chat_id=eff_tg_user,
-                        video=vf,
-                        caption=cap[:1024],
-                        reply_markup=kb,
-                        supports_streaming=True
-                    )
-                log_event(job_id, f"Video delivered directly to Telegram user {eff_tg_user}")
-            except Exception as e:
-                log_event(job_id, f"Notice: Could not deliver video to Telegram user {eff_tg_user}: {e}", level="WARNING")
+                    with open(out_path, "rb") as vf:
+                        await t_bot.send_video(
+                            chat_id=eff_tg_user,
+                            video=vf,
+                            caption=cap[:1024],
+                            reply_markup=kb,
+                            supports_streaming=True
+                        )
+                    log_event(job_id, f"Video delivered directly to Telegram user {eff_tg_user}")
+                except Exception as e:
+                    log_event(job_id, f"Notice: Could not deliver video to Telegram user {eff_tg_user}: {e}", level="WARNING")
+
+            asyncio.create_task(_deliver_to_telegram())
 
         # Dispatch Webhook Callback & n8n event
         callback_payload = {
@@ -804,6 +807,213 @@ async def handle_youtube_token_delete(request: web.Request) -> web.Response:
         except Exception as e:
             return web.json_response({"error": str(e)}, status=500)
     return web.json_response({"status": "ok", "message": "No youtube_token.json file present"})
+
+YOUTUBE_OAUTH_STATES = {}
+
+def _load_youtube_client_config() -> tuple[dict | None, str]:
+    """Loads Google OAuth client_secret.json (or YOUTUBE_CLIENT_SECRET_JSON env) and returns (config_dict, client_type)."""
+    raw = ""
+    if config.YOUTUBE_CLIENT_SECRET_FILE.exists():
+        raw = config.YOUTUBE_CLIENT_SECRET_FILE.read_text(encoding="utf-8", errors="ignore").strip()
+    elif os.getenv("YOUTUBE_CLIENT_SECRET_JSON", "").strip():
+        raw = os.getenv("YOUTUBE_CLIENT_SECRET_JSON", "").strip()
+    if not raw:
+        return None, ""
+    try:
+        cfg = json.loads(raw)
+        if "web" in cfg:
+            return cfg, "web"
+        if "installed" in cfg:
+            return cfg, "installed"
+        return cfg, "unknown"
+    except Exception as e:
+        logger.error(f"Invalid client_secret.json: {e}")
+        return None, ""
+
+async def handle_youtube_oauth_start(request: web.Request) -> web.Response:
+    """Starts a browser-based Google OAuth2 flow for YouTube channel re-authentication."""
+    from google_auth_oauthlib.flow import Flow
+
+    client_cfg, client_type = _load_youtube_client_config()
+    if not client_cfg:
+        return web.json_response({
+            "error": "Missing client_secret.json. Set YOUTUBE_CLIENT_SECRET_JSON in Render environment variables or add client_secret.json to the project root."
+        }, status=400)
+
+    # Clean up stale OAuth states older than 15 minutes
+    now = time.time()
+    for k in [k for k, v in YOUTUBE_OAUTH_STATES.items() if now - v.get("created_at", 0) > 900]:
+        YOUTUBE_OAUTH_STATES.pop(k, None)
+
+    proto = request.headers.get("X-Forwarded-Proto", request.scheme)
+    callback_url = f"{proto}://{request.host}/api/youtube/oauth/callback"
+    req_mode = request.query.get("mode", "auto").lower()
+
+    if req_mode == "web" or (req_mode == "auto" and client_type == "web"):
+        redirect_uri = callback_url
+        effective_mode = "web"
+    else:
+        # Desktop ("installed") Google OAuth clients always allow http://localhost without Cloud Console edits
+        redirect_uri = "http://localhost"
+        effective_mode = "manual"
+
+    try:
+        flow = Flow.from_client_config(
+            client_cfg,
+            scopes=upload.SCOPES,
+            redirect_uri=redirect_uri
+        )
+        auth_url, state = flow.authorization_url(
+            access_type="offline",
+            prompt="consent",
+            include_granted_scopes="true"
+        )
+        YOUTUBE_OAUTH_STATES[state] = {
+            "redirect_uri": redirect_uri,
+            "code_verifier": getattr(flow, "code_verifier", None),
+            "created_at": now
+        }
+        return web.json_response({
+            "status": "ok",
+            "auth_url": auth_url,
+            "state": state,
+            "mode": effective_mode,
+            "client_type": client_type,
+            "callback_url": callback_url
+        })
+    except Exception as e:
+        logger.error(f"Failed to start YouTube OAuth flow: {e}")
+        return web.json_response({"error": f"Could not initialize Google OAuth: {str(e)}"}, status=500)
+
+async def handle_youtube_oauth_callback(request: web.Request) -> web.Response:
+    """Handles 1-click Google OAuth2 redirect callback and saves fresh youtube_token.json."""
+    from google_auth_oauthlib.flow import Flow
+
+    error = request.query.get("error")
+    if error:
+        return web.Response(
+            text=f"<html><body style='font-family:sans-serif;background:#0f172a;color:#f8fafc;padding:40px;text-align:center;'><h2>❌ YouTube Authorization Canceled</h2><p>{error}</p><a href='/' style='color:#38bdf8;'>Return to Studio</a></body></html>",
+            content_type="text/html",
+            status=400
+        )
+
+    code = request.query.get("code", "").strip()
+    state = request.query.get("state", "").strip()
+    if not code:
+        return web.Response(text="Missing authorization code.", status=400)
+
+    client_cfg, _ = _load_youtube_client_config()
+    if not client_cfg:
+        return web.Response(text="Server missing client_secret.json.", status=500)
+
+    state_info = YOUTUBE_OAUTH_STATES.pop(state, None) or {}
+    proto = request.headers.get("X-Forwarded-Proto", request.scheme)
+    redirect_uri = state_info.get("redirect_uri") or f"{proto}://{request.host}/api/youtube/oauth/callback"
+
+    try:
+        flow = Flow.from_client_config(
+            client_cfg,
+            scopes=upload.SCOPES,
+            redirect_uri=redirect_uri
+        )
+        if state_info.get("code_verifier"):
+            flow.code_verifier = state_info["code_verifier"]
+        await asyncio.to_thread(flow.fetch_token, code=code)
+        creds = flow.credentials
+        config.YOUTUBE_TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+        config.YOUTUBE_TOKEN_FILE.write_text(creds.to_json(), encoding="utf-8")
+        logger.info("🔴 YouTube OAuth re-authenticated successfully via Web callback!")
+        html = """<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>YouTube Connected</title></head>
+<body style="font-family:system-ui,sans-serif;background:#0b1120;color:#f8fafc;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;">
+  <div style="background:#1e293b;border:1px solid rgba(34,197,94,0.4);border-radius:14px;padding:32px;max-width:440px;text-align:center;">
+    <div style="font-size:2.4rem;margin-bottom:10px;">🎉</div>
+    <h2 style="margin:0 0 10px;color:#4ade80;">YouTube Channel Connected!</h2>
+    <p style="color:#cbd5e1;font-size:0.92rem;line-height:1.5;">Your fresh OAuth token has been saved. You can now publish videos directly without touching the terminal.</p>
+    <a href="/" style="display:inline-block;margin-top:16px;padding:10px 22px;background:#dc2626;color:#fff;text-decoration:none;border-radius:8px;font-weight:600;">Return to Studio</a>
+  </div>
+  <script>
+    if (window.opener) {
+      try { window.opener.postMessage({ type: 'yt-oauth-success' }, '*'); } catch (e) {}
+      setTimeout(() => window.close(), 1500);
+    }
+  </script>
+</body></html>"""
+        return web.Response(text=html, content_type="text/html")
+    except Exception as e:
+        logger.error(f"YouTube OAuth callback exchange failed: {e}")
+        return web.Response(
+            text=f"<html><body style='font-family:sans-serif;background:#0f172a;color:#f8fafc;padding:40px;text-align:center;'><h2>❌ Authorization Exchange Failed</h2><p>{str(e)}</p><a href='/' style='color:#38bdf8;'>Return to Studio</a></body></html>",
+            content_type="text/html",
+            status=500
+        )
+
+async def handle_youtube_oauth_exchange(request: web.Request) -> web.Response:
+    """Exchanges a pasted localhost redirect URL or authorization code for a fresh youtube_token.json."""
+    from urllib.parse import urlparse, parse_qs
+    from google_auth_oauthlib.flow import Flow
+
+    try:
+        data = await request.json()
+    except Exception:
+        return web.json_response({"error": "Invalid JSON body"}, status=400)
+
+    raw_input = (data.get("redirect_url_or_code") or "").strip()
+    state = (data.get("state") or "").strip()
+    if not raw_input:
+        return web.json_response({"error": "Please paste the redirect URL (http://localhost/?code=...) or authorization code."}, status=400)
+
+    code = raw_input
+    if "code=" in raw_input:
+        parsed = urlparse(raw_input)
+        qs = parse_qs(parsed.query)
+        code = (qs.get("code") or [""])[0].strip()
+        if not state and qs.get("state"):
+            state = qs["state"][0].strip()
+
+    if not code:
+        return web.json_response({"error": "Could not find 'code=' in the pasted URL."}, status=400)
+
+    client_cfg, _ = _load_youtube_client_config()
+    if not client_cfg:
+        return web.json_response({"error": "Server is missing client_secret.json."}, status=400)
+
+    state_info = YOUTUBE_OAUTH_STATES.pop(state, None) or {}
+    redirect_uri = state_info.get("redirect_uri") or "http://localhost"
+
+    try:
+        flow = Flow.from_client_config(
+            client_cfg,
+            scopes=upload.SCOPES,
+            redirect_uri=redirect_uri
+        )
+        if state_info.get("code_verifier"):
+            flow.code_verifier = state_info["code_verifier"]
+        await asyncio.to_thread(flow.fetch_token, code=code)
+        creds = flow.credentials
+        token_json_str = creds.to_json()
+        config.YOUTUBE_TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+        config.YOUTUBE_TOKEN_FILE.write_text(token_json_str, encoding="utf-8")
+        info = _parse_youtube_token_info()
+        logger.info("🔴 YouTube OAuth re-authenticated successfully via WebApp code exchange!")
+        return web.json_response({
+            "status": "ok",
+            "message": "YouTube channel re-authenticated successfully!",
+            "info": info,
+            "token_json": token_json_str
+        })
+    except Exception as e:
+        logger.error(f"YouTube OAuth code exchange failed: {e}")
+        return web.json_response({"error": f"Token exchange failed: {str(e)}"}, status=400)
+
+async def handle_youtube_token_raw(request: web.Request) -> web.Response:
+    """Returns raw youtube_token.json so user can copy it into Render YOUTUBE_TOKEN_JSON env var."""
+    if config.YOUTUBE_TOKEN_FILE.exists():
+        return web.json_response({"status": "ok", "token_json": config.YOUTUBE_TOKEN_FILE.read_text(encoding="utf-8")})
+    env_tok = os.getenv("YOUTUBE_TOKEN_JSON", "").strip()
+    if env_tok:
+        return web.json_response({"status": "ok", "token_json": env_tok})
+    return web.json_response({"error": "No YouTube token saved"}, status=404)
 
 # ==================== Social Monitor & Approval Endpoints ====================
 
@@ -1347,6 +1557,10 @@ def create_app() -> web.Application:
     app.router.add_get("/api/youtube_token", handle_youtube_token_get)
     app.router.add_post("/api/youtube_token", handle_youtube_token_post)
     app.router.add_delete("/api/youtube_token", handle_youtube_token_delete)
+    app.router.add_get("/api/youtube_token/raw", handle_youtube_token_raw)
+    app.router.add_get("/api/youtube/oauth/start", handle_youtube_oauth_start)
+    app.router.add_get("/api/youtube/oauth/callback", handle_youtube_oauth_callback)
+    app.router.add_post("/api/youtube/oauth/exchange", handle_youtube_oauth_exchange)
 
     app.router.add_static("/", config.WEBAPP_DIR)
     return app

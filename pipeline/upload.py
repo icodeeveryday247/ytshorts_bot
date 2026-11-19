@@ -76,10 +76,11 @@ def upload_short(video_path: Path, title: str, description: str, tags: list[str]
     if not creds:
         return {
             "status": "error",
+            "needs_reauth": True,
             "message": (
-                "YouTube API not authorized on Render. "
-                "Upload your local 'youtube_token.json' in the WebApp (YouTube Channel Authorization card) "
-                "or set YOUTUBE_TOKEN_JSON in your Render environment variables."
+                "YouTube authorization expired or missing. "
+                "Open the WebApp → Auto-Watcher & Publishing → YouTube Channel Authorization card "
+                "and click '🔐 Re-Authenticate with Google' to reconnect directly in your browser."
             )
         }
 

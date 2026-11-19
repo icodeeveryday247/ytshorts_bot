@@ -551,7 +551,7 @@ function setVideoFormat(format) {
   if (!isShort) {
     setLinkLength('full');
   } else {
-    setLinkLength(60);
+    setLinkLength(30);
   }
   updateDurationBadge();
 }
@@ -1006,7 +1006,11 @@ async function pollJobStatus(jobId) {
         document.getElementById('step-render')?.classList.add('active');
         title.textContent = currentSourceMode === 'story' ? 'Ken Burns Motion & Subtitle Render' : (currentVideoFormat === 'long' ? 'FFmpeg 16:9 Cinema Render' : 'FFmpeg 9:16 Adaptive Render');
         
-        if (data.render_pct && data.render_pct > 0) {
+        if (data.render_pct && data.render_pct >= 100) {
+          status.textContent = '⚡ Finalizing MP4 container & fast-start metadata (almost ready)...';
+          fill.style.width = '100%';
+          pct.textContent = '100%';
+        } else if (data.render_pct && data.render_pct > 0) {
           status.textContent = data.last_log || 'Rendering frames with safe-zone audio ducking...';
           fill.style.width = `${data.render_pct}%`;
           pct.textContent = `${data.render_pct}%`;
@@ -1084,7 +1088,17 @@ async function uploadToYouTube() {
     if (data.status === 'success') {
       alert(`🎉 Successfully uploaded to YouTube!\nWatch Short: ${data.video_url}\n(Saved as ${data.privacy} for review)`);
     } else {
-      alert(`YouTube Notice: ${data.message || 'Upload did not complete'}`);
+      const msg = data.message || 'Upload did not complete';
+      const isAuthErr = data.needs_reauth || /expired|revoked|not authorized|invalid_grant/i.test(msg);
+      if (isAuthErr && confirm(`⚠️ YouTube Authorization Needed:\n${msg}\n\nWould you like to re-authenticate your YouTube account right now in your browser?`)) {
+        switchSourceMode('monitor');
+        setTimeout(() => {
+          document.getElementById('yt-oauth-start-btn')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          startYtGoogleOAuth();
+        }, 250);
+      } else {
+        alert(`YouTube Notice: ${msg}`);
+      }
     }
   } catch (e) {
     alert(`Upload error: ${e.message}`);
@@ -1486,6 +1500,8 @@ async function loadYtTokenStatus() {
       if (detailEl) {
         detailEl.textContent = `Client: ${data.client_id || 'Configured'} • ${data.modified || ''}`;
       }
+      const copyBtn = document.getElementById('yt-token-copy-btn');
+      if (copyBtn) copyBtn.style.display = 'inline-flex';
       if (delBtn) delBtn.style.display = data.source === 'file' ? 'inline-flex' : 'none';
     } else {
       if (badge) {
@@ -1494,6 +1510,8 @@ async function loadYtTokenStatus() {
         badge.style.color = '#94a3b8';
       }
       if (infoBox) infoBox.style.display = 'none';
+      const copyBtn = document.getElementById('yt-token-copy-btn');
+      if (copyBtn) copyBtn.style.display = 'none';
       if (delBtn) delBtn.style.display = 'none';
     }
   } catch (err) {
@@ -1578,5 +1596,111 @@ async function deleteYtTokenFile() {
     alert(`Error: ${err.message}`);
   }
 }
+
+let activeYtOAuthState = '';
+
+async function startYtGoogleOAuth() {
+  const btn = document.getElementById('yt-oauth-start-btn');
+  const origHtml = btn ? btn.innerHTML : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<span>⏳</span> Preparing Google Sign-In...';
+  }
+  try {
+    const res = await apiFetch('/api/youtube/oauth/start');
+    const data = await res.json();
+    if (!res.ok || !data.auth_url) {
+      alert(`OAuth Setup Error: ${data.error || 'Could not start Google OAuth'}`);
+      return;
+    }
+
+    activeYtOAuthState = data.state || '';
+    const reopenLink = document.getElementById('yt-oauth-reopen-link');
+    if (reopenLink) reopenLink.href = data.auth_url;
+
+    window.open(data.auth_url, '_blank', 'noopener,noreferrer');
+
+    if (data.mode === 'manual') {
+      const box = document.getElementById('yt-oauth-flow-box');
+      if (box) {
+        box.style.display = 'block';
+        document.getElementById('yt-oauth-code-input')?.focus();
+      }
+    }
+  } catch (err) {
+    alert(`Failed to start Google OAuth: ${err.message}`);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = origHtml || '<span>🔐</span> Re-Authenticate with Google';
+    }
+  }
+}
+
+async function submitYtOAuthCode() {
+  const inputEl = document.getElementById('yt-oauth-code-input');
+  const submitBtn = document.getElementById('yt-oauth-submit-btn');
+  const rawVal = inputEl ? inputEl.value.trim() : '';
+  if (!rawVal) {
+    alert('Please paste the full http://localhost/?code=... URL from your browser address bar.');
+    return;
+  }
+
+  const origText = submitBtn ? submitBtn.textContent : '';
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = '⏳ Exchanging token...';
+  }
+
+  try {
+    const res = await apiFetch('/api/youtube/oauth/exchange', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        redirect_url_or_code: rawVal,
+        state: activeYtOAuthState
+      })
+    });
+    const data = await res.json();
+    if (res.ok && data.status === 'ok') {
+      if (inputEl) inputEl.value = '';
+      const box = document.getElementById('yt-oauth-flow-box');
+      if (box) box.style.display = 'none';
+      loadYtTokenStatus();
+      alert('🎉 YouTube Channel re-authenticated successfully! You can now publish videos directly.\n\nTip: Click "📋 Copy for Render Env" if you want to also save this token in Render environment variables.');
+    } else {
+      alert(`Authorization failed: ${data.error || 'Unknown error'}`);
+    }
+  } catch (err) {
+    alert(`Network error: ${err.message}`);
+  } finally {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = origText || '✅ Complete Authorization';
+    }
+  }
+}
+
+async function copyYtTokenForRender() {
+  try {
+    const res = await apiFetch('/api/youtube_token/raw');
+    const data = await res.json();
+    if (res.ok && data.token_json) {
+      await navigator.clipboard.writeText(data.token_json);
+      alert('📋 Copied! Paste this into your Render Dashboard → Environment → YOUTUBE_TOKEN_JSON so your auth survives server restarts.');
+    } else {
+      alert(`Could not read token: ${data.error || 'Not found'}`);
+    }
+  } catch (err) {
+    alert(`Clipboard error: ${err.message}`);
+  }
+}
+
+window.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'yt-oauth-success') {
+    loadYtTokenStatus();
+    alert('🎉 YouTube Channel re-authenticated successfully!');
+  }
+});
 
 

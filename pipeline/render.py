@@ -258,7 +258,7 @@ def render_short(job_dir: Path, clip_filename: str, voice_filename: str = None,
             vf_parts.append(
                 f"[0:v]fps={config.TARGET_FPS},split=2[a][b];"
                 f"[a]scale=120:214:force_original_aspect_ratio=increase,"
-                f"crop=120:214,boxblur=8:1,scale={config.TARGET_WIDTH}:{config.TARGET_HEIGHT},eq=brightness=-0.08[bg];"
+                f"crop=120:214,boxblur=4:1,scale={config.TARGET_WIDTH}:{config.TARGET_HEIGHT},eq=brightness=-0.08[bg];"
                 f"[b]scale={config.TARGET_WIDTH}:{config.TARGET_HEIGHT}:force_original_aspect_ratio=decrease[fg];"
                 f"[bg][fg]overlay=(W-w)/2:(H-h)/2[base]"
             )
@@ -278,7 +278,7 @@ def render_short(job_dir: Path, clip_filename: str, voice_filename: str = None,
         blur_h = 240 if is_landscape else 440
         vf_parts.append(
             f"[{last_v}]split[b_orig][b_crop];"
-            f"[b_crop]crop=iw:{blur_h}:0:{blur_y},scale=iw/4:-1,boxblur=10:2,scale=iw:{blur_h}[b_patch];"
+            f"[b_crop]crop=iw:{blur_h}:0:{blur_y},scale=iw/4:-1,boxblur=6:1,scale=iw:{blur_h}[b_patch];"
             f"[b_orig][b_patch]overlay=0:{blur_y}[patched]"
         )
         last_v = "patched"
@@ -295,7 +295,7 @@ def render_short(job_dir: Path, clip_filename: str, voice_filename: str = None,
 
         vf_parts.append(
             f"[{last_v}]split[b_orig][b_crop];"
-            f"[b_crop]crop=iw:{blur_h}:0:{blur_y},scale=iw/4:-1,boxblur=8:1,scale=iw:{blur_h}[b_patch];"
+            f"[b_crop]crop=iw:{blur_h}:0:{blur_y},scale=iw/4:-1,boxblur=4:1,scale=iw:{blur_h}[b_patch];"
             f"[b_orig][b_patch]overlay=0:{blur_y}[patched]"
         )
         last_v = "patched"
@@ -372,8 +372,8 @@ def render_short(job_dir: Path, clip_filename: str, voice_filename: str = None,
         "-filter_complex", f"{vf};{af}",
         "-map", "[v]", "-map", "[a]",
         "-t", f"{total_duration:.2f}",
-        "-c:v", "libx264", "-preset", "ultrafast", "-threads", "2", "-b:v", config.BITRATE,
-        "-c:a", "aac", "-b:a", "160k",
+        "-c:v", "libx264", "-preset", "ultrafast", "-tune", "fastdecode", "-threads", "2", "-b:v", config.BITRATE,
+        "-c:a", "aac", "-ar", "44100", "-b:a", "160k",
         "-movflags", "+faststart",
         "-progress", "pipe:1", "-nostats",
         out_filename
